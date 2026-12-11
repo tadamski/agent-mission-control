@@ -63,7 +63,7 @@ class HudStateClient:
         self.policy = self._load_json(POLICY_PATH)
 
     def _setup_monitor(self):
-        os.makedirs(HUB_RUNTIME_DIR, exist_ok=True)
+        os.makedirs(HUB_RUNTIME_DIR, mode=0o700, exist_ok=True)
         gfile = Gio.File.new_for_path(HUB_RUNTIME_DIR)
         try:
             self.monitor = gfile.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)

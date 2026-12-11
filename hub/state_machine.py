@@ -83,6 +83,8 @@ class StateMachine:
             kitty_window_id=kitty_window_id, x11_win_id=x11_win_id
         )
 
+        self.supersede_stale(session)
+
         tool_name = event_obj.get("tool")
         summary = event_obj.get("summary") or tool_name or "Action required"
         corr_key = self._make_correlation_key(agent_kind, event_obj)
@@ -161,6 +163,27 @@ class StateMachine:
 
         self._refresh_ui()
         self.registry.save_to_disk()
+
+    def supersede_stale(self, session: RegisteredSession) -> list:
+        """Drop older rows for the same pid+terminal (e.g. a hash-id row left by an older hook version)."""
+        removed = []
+        for old_id in self.registry.find_superseded(session):
+            print(f"[Hub] superseded stale session {old_id} by {session.id} (pid {session.pid})", flush=True)
+            self.notif_mgr.withdraw_notification(old_id)
+            task = self.idle_tasks.pop(old_id, None)
+            if task:
+                task.cancel()
+            del self.registry.sessions[old_id]
+            removed.append(old_id)
+        return removed
+
+    def supersede_all(self) -> list:
+        """One-time startup pass: apply the supersede rule across a loaded registry, newest row wins."""
+        removed = []
+        for s in sorted(list(self.registry.sessions.values()), key=lambda x: x.last_event_ts):
+            if s.id in self.registry.sessions:
+                removed.extend(self.supersede_stale(s))
+        return removed
 
     def _pop_wait_item(self, session: RegisteredSession, corr_key: str):
         if corr_key in session.outstanding_waits:

@@ -144,7 +144,9 @@ class HudWindow(Adw.ApplicationWindow):
                     name = f"bob-{time.strftime('%m%d-%H%M')}"
                 from ctl.agent_launch_impl import launch_session
                 win_id = launch_session(name=name, agent="bob", cwd=os.path.expanduser("~"))
-                if win_id:
+                if not getattr(win_id, "hub_ok", True):
+                    self.show_toast(f"Launched '{name}' but the hub is not reachable: it will NOT appear in HUD/tray")
+                elif win_id:
                     self.show_toast(f"Started session '{name}' in dedicated window")
                 else:
                     self.show_toast(f"Launched session '{name}'")

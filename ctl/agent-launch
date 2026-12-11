@@ -19,7 +19,8 @@ def main():
     parser.add_argument("--cmd", default=None, help="Custom command to run instead of agent name")
 
     args = parser.parse_args()
-    launch_session(name=args.name, agent=args.agent, cwd=args.cwd, command=args.cmd)
+    result = launch_session(name=args.name, agent=args.agent, cwd=args.cwd, command=args.cmd)
+    return 0 if result.hub_ok else 1
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

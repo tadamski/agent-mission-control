@@ -7,7 +7,7 @@ import os
 import json
 import time
 import socket
-import random
+import secrets
 import asyncio
 from hub import config
 
@@ -75,7 +75,7 @@ class HubDatagramProtocol(asyncio.DatagramProtocol):
             print(f"[SocketServer] Error creating event task: {e}")
 
 async def start_socket_server(state_machine) -> asyncio.DatagramTransport:
-    os.makedirs(config.HUB_RUNTIME_DIR, exist_ok=True)
+    config.ensure_runtime_dir()
     sock_path = config.SOCKET_PATH
 
     if os.path.exists(sock_path):
@@ -103,7 +103,7 @@ async def start_socket_server(state_machine) -> asyncio.DatagramTransport:
 
 async def ensure_listening(state_machine, transport: asyncio.DatagramTransport, timeout: float = 0.5) -> asyncio.DatagramTransport:
     try:
-        nonce = random.randint(1, 2**31 - 1)
+        nonce = secrets.randbelow(2**31 - 1) + 1
         HubDatagramProtocol.last_nonce = None
 
         payload = {

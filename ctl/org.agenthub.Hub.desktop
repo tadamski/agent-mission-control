@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Agent Attention Hub
+Comment=Notifications for AI coding agents waiting for input
+Exec=@MCH@
+Icon=dialog-question
+Terminal=false
+NoDisplay=true
+Categories=Utility;

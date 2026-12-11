@@ -4,5 +4,5 @@ import os
 import sys
 from . import agent_launch_impl
 
-def launch_session(name: str = None, agent: str = "bob", cwd: str = None, command: str = None) -> int:
+def launch_session(name: str = None, agent: str = "bob", cwd: str = None, command: str = None):
     return agent_launch_impl.launch_session(name=name, agent=agent, cwd=cwd, command=command)

@@ -7,7 +7,7 @@ Commands:
   trace [-n N]             Show last N hook decisions (read-only, default 40)
   list                     List all registered sessions and wait queues
   auto on|off [--for 30m]  Toggle auto-approve mode
-  doctor                   Scan active processes and report unmonitored sessions
+  doctor                   Read-only health check (socket, desktop entry, unmonitored agent processes)
   mark <name> [--group G]  Register a manual terminal pane
 """
 import sys
@@ -194,6 +194,10 @@ def cmd_trace(args):
         print(f"  {reason:<22} {n}")
 
 def cmd_doctor(args):
+    """Read-only diagnostics: never writes registry.json or anything else in the runtime dir."""
+    from ctl import desktop_entry
+    from hub.liveness import find_active_agent_pids, filter_unmonitored
+
     print("=== Agent Attention Hub Doctor ===")
     if hub_reachable():
         sock_status = "LISTENING"
@@ -202,23 +206,41 @@ def cmd_doctor(args):
     else:
         sock_status = "NOT FOUND"
     print(f"Hub Socket: {sock_status}")
+
+    desktop = desktop_entry.status()
+    if desktop == "OK":
+        print("Notification desktop entry: OK")
+    else:
+        print(f"Notification desktop entry: {desktop} (run: ctl/install-desktop)")
+    failed = desktop != "OK"
+
     if not hub_reachable():
         sys.exit(1)
 
-    from hub.liveness import reconcile_liveness
-    from hub.registry import SessionRegistry
+    sessions = load_json(REGISTRY_PATH).get("sessions", {})
+    monitored = {int(s["pid"]) for s in sessions.values()
+                 if isinstance(s, dict) and isinstance(s.get("pid"), int) and os.path.exists(f"/proc/{s['pid']}")}
+    claude_dir = os.path.expanduser("~/.claude/sessions")
+    if os.path.isdir(claude_dir):
+        for name in os.listdir(claude_dir):
+            if not name.endswith(".json"):
+                continue
+            cdata = load_json(os.path.join(claude_dir, name))
+            c_pid = cdata.get("pid")
+            if isinstance(c_pid, int) and cdata.get("kind", "interactive") == "interactive" and os.path.exists(f"/proc/{c_pid}"):
+                monitored.add(c_pid)
 
-    reg = SessionRegistry()
-    reg.load_from_disk()
-    unmonitored = reconcile_liveness(reg)
+    unmonitored = filter_unmonitored(find_active_agent_pids(), monitored)
 
-    print(f"Registered & Monitored Sessions: {len(reg.sessions)}")
+    print(f"Registered & Monitored Sessions: {len(monitored)}")
     if unmonitored:
         print(f"\n[WARNING] Found {len(unmonitored)} UNMONITORED agent process(es):")
         for u in unmonitored:
             print(f"  - PID {u['pid']} ({u['kind']}): Running but received 0 hook events (check workspace folder trust)")
     else:
         print("All running agent processes are properly registered and monitored.")
+    if failed:
+        sys.exit(1)
 
 def cmd_mark(args):
     payload = {
@@ -277,12 +299,14 @@ def cmd_jump(args):
 
 def cmd_spawn(args):
     from ctl import agent_launch
-    agent_launch.launch_session(
+    result = agent_launch.launch_session(
         name=args.name,
         agent=args.agent,
         cwd=args.cwd,
         command=args.cmd
     )
+    if not result.hub_ok:
+        sys.exit(1)
 
 def main():
     parser = argparse.ArgumentParser(description="Agent Attention Hub Control CLI")

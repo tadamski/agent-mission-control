@@ -53,7 +53,7 @@ class RegisteredSession:
 class SessionRegistry:
     def __init__(self):
         self.sessions: Dict[str, RegisteredSession] = {}
-        os.makedirs(config.HUB_RUNTIME_DIR, exist_ok=True)
+        config.ensure_runtime_dir()
 
     def get_or_create(self, session_id: str, pid: int, agent_kind: str, cwd: str,
                       name: Optional[str] = None,
@@ -97,6 +97,26 @@ class SessionRegistry:
             if kitty_window_id: s.kitty_window_id = kitty_window_id
             if x11_win_id: s.x11_win_id = x11_win_id
         return self.sessions[session_id]
+
+    def find_superseded(self, session: RegisteredSession) -> List[str]:
+        """Ids of OTHER sessions made stale by `session`: same pid, same terminal, strictly older last event.
+
+        Terminal identity is the scope when both sides have one, else the tty when both have one;
+        with neither available nothing is merged. Different pids are never merged.
+        """
+        stale = []
+        for sid, other in self.sessions.items():
+            if sid == session.id or other.pid != session.pid:
+                continue
+            if session.scope and other.scope:
+                same_terminal = session.scope == other.scope
+            elif session.tty and other.tty:
+                same_terminal = session.tty == other.tty
+            else:
+                same_terminal = False
+            if same_terminal and other.last_event_ts < session.last_event_ts:
+                stale.append(sid)
+        return stale
 
     def remove_session(self, session_id: str):
         if session_id in self.sessions:

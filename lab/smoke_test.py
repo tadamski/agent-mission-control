@@ -20,10 +20,16 @@ import asyncio
 import subprocess
 import shutil
 import tempfile
+import io
+import contextlib
+import stat as _stat
 
 # Isolate from the live hub: must be set before any hub/hud import (config reads it at import time).
 _SMOKE_HUB_DIR = tempfile.mkdtemp(prefix="agent-hub-smoke-")
 os.environ["AGENT_HUB_DIR"] = _SMOKE_HUB_DIR
+# Never touch the real ~/.local/share/applications from tests.
+_SMOKE_APPS_DIR = tempfile.mkdtemp(prefix="agent-hub-smoke-apps-")
+os.environ["AGENT_HUB_APPS_DIR"] = _SMOKE_APPS_DIR
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
@@ -304,7 +310,23 @@ async def test_suite():
         reg_stat = os.stat(config.REGISTRY_PATH)
         assert (pol_stat.st_mode & 0o777) == 0o600, f"Policy mode is {oct(pol_stat.st_mode)}"
         assert (reg_stat.st_mode & 0o777) == 0o600, f"Registry mode is {oct(reg_stat.st_mode)}"
-        print(f"[10b] Persisted State Files Mode 0600 (policy.json, registry.json): {PASS}")
+        assert (os.stat(config.HUB_RUNTIME_DIR).st_mode & 0o777) == 0o700, "runtime dir is not 0700"
+        # A pre-existing too-open dir (e.g. created 0755 by an older version) is tightened on (re)bind
+        os.chmod(config.HUB_RUNTIME_DIR, 0o755)
+        transport.close()
+        transport = await start_socket_server(state_machine)
+        assert (os.stat(config.HUB_RUNTIME_DIR).st_mode & 0o777) == 0o700, "start_socket_server did not tighten runtime dir to 0700"
+        # A freshly created dir must be born 0700 even under a permissive umask
+        fresh_parent = tempfile.mkdtemp(prefix="agent-hub-smoke-umask-")
+        try:
+            fresh = os.path.join(fresh_parent, "agent-hub")
+            code = ("import os,sys; os.umask(0); sys.path.insert(0, %r); from hub import config; "
+                    "config.ensure_runtime_dir(); print(oct(os.stat(config.HUB_RUNTIME_DIR).st_mode & 0o777))" % PROJECT_ROOT)
+            out = subprocess.check_output([sys.executable, "-c", code], env={**os.environ, "AGENT_HUB_DIR": fresh}).decode().strip()
+            assert out == "0o700", f"fresh runtime dir mode {out}"
+        finally:
+            shutil.rmtree(fresh_parent, ignore_errors=True)
+        print(f"[10b] Persisted State Files Mode 0600 (policy.json, registry.json) + runtime dir 0700: {PASS}")
 
         # 10c. agentctl auto|sound go through the daemon (single policy writer), never the file
         agentctl_path = os.path.join(PROJECT_ROOT, "ctl", "agentctl")
@@ -611,12 +633,183 @@ async def test_suite():
             assert rc == 0, f"agentctl status failed with rc={rc}: {err}"
             assert "Hub Socket: LISTENING" in out, f"Expected LISTENING for live server, got:\n{out}"
 
+            from ctl import desktop_entry
+            desktop_entry.install()  # into the isolated AGENT_HUB_APPS_DIR
             rc, out, err = await run_agentctl("doctor")
             assert rc == 0, f"Expected doctor rc=0 for live server, got rc={rc}: {err}"
             assert "Hub Socket: LISTENING" in out, f"Expected LISTENING in doctor output, got:\n{out}"
         finally:
             shutil.rmtree(stale_hub_dir, ignore_errors=True)
         print(f"[10h] Real status probe (stale socket detection, doctor exit 1, live LISTENING): {PASS}")
+
+        # 10i. Launcher fails loudly when the hub is unreachable (never silent), success path registers
+        from ctl.agent_launch_impl import launch_session as _launch
+        empty_hub = tempfile.mkdtemp(prefix="agent-hub-smoke-nohub-")
+        stub_bin = tempfile.mkdtemp(prefix="agent-hub-smoke-stubbin-")
+        notify_log = os.path.join(stub_bin, "notify.log")
+        saved_env = {k: os.environ.get(k) for k in ("AGENT_HUB_DIR", "PATH")}
+        try:
+            with open(os.path.join(stub_bin, "notify-send"), "w") as f:
+                f.write(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{notify_log}"\n')
+            os.chmod(os.path.join(stub_bin, "notify-send"), 0o755)
+            os.environ["PATH"] = stub_bin + os.pathsep + os.environ["PATH"]
+
+            # (1) no hub socket at all
+            os.environ["AGENT_HUB_DIR"] = empty_hub
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf), contextlib.redirect_stdout(io.StringIO()):
+                res = _launch(name="smoke-10i-down", agent="sleep", cwd="/tmp", command="sleep 1; exit")
+            assert res.hub_ok is False, "launch_session did not flag an unreachable hub"
+            assert "hub not reachable" in err_buf.getvalue(), f"stderr lacks error: {err_buf.getvalue()!r}"
+            assert "smoke-10i-down" in err_buf.getvalue() and "systemctl --user restart agent-hub.service" in err_buf.getvalue()
+            assert os.path.exists(notify_log) and "hub not reachable" in open(notify_log).read(), "notify-send not called"
+
+            # (1b) stale socket file (bound, then closed): connect is refused -> also loud
+            stale = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            stale.bind(os.path.join(empty_hub, "hub.sock"))
+            stale.close()
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf), contextlib.redirect_stdout(io.StringIO()):
+                res = _launch(name="smoke-10i-stale", agent="sleep", cwd="/tmp", command="sleep 1; exit")
+            assert res.hub_ok is False and "hub not reachable" in err_buf.getvalue(), "stale socket not reported"
+
+            # (2) live in-process hub: success path unchanged, session registered, no error output
+            os.environ["AGENT_HUB_DIR"] = _SMOKE_HUB_DIR
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf), contextlib.redirect_stdout(io.StringIO()):
+                res = _launch(name="smoke-10i-up", agent="sleep", cwd="/tmp", command="sleep 1; exit")
+            await asyncio.sleep(0.3)
+            assert res.hub_ok is True and err_buf.getvalue() == "", f"success path noisy/failed: {err_buf.getvalue()!r}"
+            assert "smoke-10i-up" in registry.sessions, "success path did not register the session"
+        finally:
+            for k, v in saved_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+            registry.sessions.pop("smoke-10i-up", None)
+            shutil.rmtree(empty_hub, ignore_errors=True)
+            shutil.rmtree(stub_bin, ignore_errors=True)
+        print(f"[10i] Launcher fails loudly (stderr + notify-send, hub_ok=False) when hub down/stale; live hub registers: {PASS}")
+
+        # 10j. Notification .desktop installer: idempotent, --check, doctor reports OUTDATED
+        install_path = os.path.join(PROJECT_ROOT, "ctl", "install-desktop")
+        apps_dir = tempfile.mkdtemp(prefix="agent-hub-smoke-apps10j-")
+        try:
+            denv = {**os.environ, "AGENT_HUB_APPS_DIR": apps_dir}
+            def run_install(*a):
+                r = subprocess.run([sys.executable, install_path, *a], env=denv, capture_output=True, text=True)
+                return r.returncode, r.stdout, r.stderr
+            target = os.path.join(apps_dir, "org.agenthub.Hub.desktop")
+            rc, out, _ = run_install("--check")
+            assert rc == 1 and not os.path.exists(target), "--check must fail and not write when missing"
+            rc, out, err = await run_agentctl("doctor", env=denv)
+            assert "Notification desktop entry: MISSING (run: ctl/install-desktop)" in out and rc == 1, (rc, out)
+            rc, out, err = run_install()
+            assert rc == 0 and os.path.exists(target), (rc, out, err)
+            assert (os.stat(target).st_mode & 0o777) == 0o644, "desktop file must be 0644"
+            content = open(target).read()
+            assert "@MCH@" not in content and "Exec=" in content and content.count("Exec=/") == 1
+            exec_path = [l for l in content.splitlines() if l.startswith("Exec=")][0][5:]
+            assert os.path.realpath(exec_path) == os.path.realpath(os.path.join(PROJECT_ROOT, "ctl", "mch")), exec_path
+            mtime = os.stat(target).st_mtime_ns
+            rc, out, err = run_install()
+            assert rc == 0 and "already up to date" in out and os.stat(target).st_mtime_ns == mtime and open(target).read() == content
+            rc, _, _ = run_install("--check")
+            assert rc == 0, "--check must pass on a fresh install"
+            rc, out, err = await run_agentctl("doctor", env=denv)
+            assert rc == 0 and "Notification desktop entry: OK" in out, (rc, out)
+            with open(target, "w") as f:
+                f.write("[Desktop Entry]\nExec=/nonexistent\n")
+            corrupt = open(target).read()
+            rc, _, _ = run_install("--check")
+            assert rc == 1 and open(target).read() == corrupt, "--check must fail on corrupt file and not repair it"
+            rc, out, err = await run_agentctl("doctor", env=denv)
+            assert rc == 1 and "Notification desktop entry: OUTDATED (run: ctl/install-desktop)" in out, (rc, out)
+            rc, out, err = run_install()
+            assert rc == 0 and open(target).read() == content, "install must repair an outdated file"
+        finally:
+            shutil.rmtree(apps_dir, ignore_errors=True)
+        print(f"[10j] install-desktop (create, idempotent, --check, corrupt -> doctor OUTDATED/MISSING exit 1): {PASS}")
+
+        # 10k. Stale duplicate rows are superseded (same pid + same terminal scope, older row loses)
+        def sess_event(sid, pid, scope, name=None):
+            return {
+                "schema_version": 2, "ts": time.time(),
+                "agent": {"kind": "bob", "version": None},
+                "session": {"id": sid, "pid": pid, "name": name, "group": "default", "cwd": "/tmp", "project_name": "tmp"},
+                "terminal": {"tty": "/dev/pts/99", "scope": scope, "ptyxis_tab": None},
+                "event": {"type": "activity", "tool": "read_file", "summary": "x"},
+            }
+        hash_id = "3c7added5e6e586cda15e5f29d716834"
+        pid_a = 4200001  # synthetic pids: handle_event/supersede never check /proc
+        scope_a = "/user.slice/app.slice/ptyxis-spawn-10k-a.scope"
+        log_buf = io.StringIO()
+        with contextlib.redirect_stdout(log_buf):
+            await state_machine.handle_event(sess_event(hash_id, pid_a, scope_a))
+            assert hash_id in registry.sessions
+            registry.sessions[hash_id].last_event_ts -= 3 * 3600  # stale row from an older hook version
+            await state_machine.handle_event(sess_event(str(pid_a), pid_a, scope_a, name=f"tomek ({pid_a})"))
+        same_pid_rows = [s.id for s in registry.sessions.values() if s.pid == pid_a]
+        assert same_pid_rows == [str(pid_a)], f"expected only the newer row, got {same_pid_rows}"
+        assert f"[Hub] superseded stale session {hash_id} by {pid_a} (pid {pid_a})" in log_buf.getvalue(), log_buf.getvalue()
+        persisted = json.load(open(config.REGISTRY_PATH))["sessions"]
+        assert hash_id not in persisted and str(pid_a) in persisted, "supersede not persisted"
+
+        # Different pids (same scope) are never merged
+        other_pid = 4200002
+        await state_machine.handle_event(sess_event("10k-other-a", pid_a, scope_a + "-x"))
+        await state_machine.handle_event(sess_event("10k-other-b", other_pid, scope_a))
+        assert {"10k-other-a", "10k-other-b", str(pid_a)} <= set(registry.sessions), "different pid/scope rows must remain"
+        for sid in ("10k-other-a", "10k-other-b", str(pid_a)):
+            registry.sessions.pop(sid, None)
+
+        # Startup pass applies the same rule across a loaded registry (newest wins)
+        for sid, age in (("10k-old", 500.0), ("10k-new", 5.0), ("10k-diffpid", 700.0)):
+            registry.sessions[sid] = RegisteredSession(
+                id=sid, pid=other_pid if sid == "10k-diffpid" else pid_a, kind="agent", agent_kind="bob", group=None,
+                name=sid, cwd="/tmp", tty="/dev/pts/99", ptyxis_tab=None, scope=scope_a, last_event_ts=time.time() - age)
+        with contextlib.redirect_stdout(io.StringIO()):
+            removed = state_machine.supersede_all()
+        assert removed == ["10k-old"], removed
+        assert "10k-new" in registry.sessions and "10k-diffpid" in registry.sessions
+        for sid in ("10k-new", "10k-diffpid"):
+            registry.sessions.pop(sid, None)
+        registry.save_to_disk()
+        print(f"[10k] Supersede stale same-pid/scope rows (event + startup pass, persisted, different pids kept): {PASS}")
+
+        # 10l. doctor is read-only and ignores node wrapper processes
+        from hub.liveness import filter_unmonitored
+        tree = {100: 1, 200: 100, 300: 1, 400: 350, 350: 1, 500: 450, 450: 1, 600: 1}
+        ppid_of = lambda p: tree.get(p, 0)
+        # 200 is monitored (child of wrapper 100); 300 is an orphan; 450 wraps unmonitored leaf 500; 600 pid-matches nothing
+        active = {100: "bob", 200: "bob", 300: "bob", 450: "bob", 500: "bob"}
+        reported = {u["pid"] for u in filter_unmonitored(active, {200}, ppid_of)}
+        assert 100 not in reported, "wrapper of a monitored pid must be excluded"
+        assert 200 not in reported, "monitored pid must be excluded"
+        assert 300 in reported, "genuinely unmonitored orphan must be reported"
+        assert 500 in reported and 450 not in reported, "unmonitored leaf reported once, its wrapper not"
+        assert filter_unmonitored({600: "bob"}, set(), ppid_of) == [{"pid": 600, "kind": "bob"}]
+
+        def snapshot():
+            return {n: (os.stat(os.path.join(config.HUB_RUNTIME_DIR, n)).st_mtime_ns,
+                        open(os.path.join(config.HUB_RUNTIME_DIR, n), "rb").read() if n != "hub.sock" else b"")
+                    for n in sorted(os.listdir(config.HUB_RUNTIME_DIR))}
+        # a dead session in the registry would be pruned (written) by the old doctor
+        registry.sessions["10l-dead"] = RegisteredSession(
+            id="10l-dead", pid=999999, kind="agent", agent_kind="bob", group=None, name="dead", cwd="/tmp",
+            tty=None, ptyxis_tab=None, scope=None)
+        registry.save_to_disk()
+        registry.sessions.pop("10l-dead", None)
+        before = snapshot()
+        await asyncio.sleep(0.05)
+        rc, out, err = await run_agentctl("doctor")
+        assert rc == 0, (rc, out, err)
+        after = snapshot()
+        assert before == after, f"doctor modified the runtime dir: {set(before) ^ set(after) or [k for k in before if before[k] != after.get(k)]}"
+        assert "10l-dead" in json.load(open(config.REGISTRY_PATH))["sessions"], "doctor pruned/rewrote registry.json"
+        registry.save_to_disk()
+        print(f"[10l] doctor read-only (registry.json bytes+mtime unchanged) + wrapper filter (wrapper out, orphan in): {PASS}")
 
         # 11. Test Scenario H: Liveness Reconciliation
         dead_session = RegisteredSession(
@@ -647,6 +840,7 @@ async def test_suite():
         if transport is not None:
             transport.close()
         shutil.rmtree(_SMOKE_HUB_DIR, ignore_errors=True)
+        shutil.rmtree(_SMOKE_APPS_DIR, ignore_errors=True)
 
 def main():
     asyncio.run(test_suite())

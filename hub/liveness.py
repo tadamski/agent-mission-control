@@ -8,7 +8,7 @@ import os
 import glob
 import json
 import subprocess
-from typing import Set, List, Dict
+from typing import Set, List, Dict, Callable
 from hub.registry import SessionRegistry
 
 def find_active_agent_pids() -> Dict[int, str]:
@@ -41,6 +41,38 @@ def find_active_agent_pids() -> Dict[int, str]:
     except Exception:
         pass
     return found
+
+def read_ppid(pid: int) -> int:
+    """Parent pid from /proc/<pid>/stat (0 if unknown)."""
+    try:
+        with open(f"/proc/{pid}/stat", "r") as f:
+            stat = f.read()
+        return int(stat.rsplit(")", 1)[1].split()[1])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+def filter_unmonitored(active: Dict[int, str], monitored_pids: Set[int],
+                       ppid_of: Callable[[int], int] = read_ppid) -> List[Dict]:
+    """Pure filter: agent processes that are neither monitored nor a wrapper of one.
+
+    A process is NOT reported if its pid is a monitored session pid, or it is an ancestor of a
+    monitored session pid (the node wrapper that spawns the real bob process), or an ancestor of
+    another detected agent process (wrapper of the same launch; only the leaf is reported).
+    """
+    def ancestors(pid: int) -> Set[int]:
+        seen: Set[int] = set()
+        cur = ppid_of(pid)
+        while cur > 1 and cur not in seen and len(seen) < 32:
+            seen.add(cur)
+            cur = ppid_of(cur)
+        return seen
+
+    wrappers: Set[int] = set()
+    for pid in set(monitored_pids) | set(active):
+        wrappers |= ancestors(pid)
+
+    return [{"pid": pid, "kind": kind} for pid, kind in active.items()
+            if pid not in monitored_pids and pid not in wrappers]
 
 def reconcile_liveness(registry: SessionRegistry) -> List[Dict]:
     """Cleans up dead sessions, discovers Claude sessions, and returns unmonitored PIDs."""
@@ -93,10 +125,4 @@ def reconcile_liveness(registry: SessionRegistry) -> List[Dict]:
             except Exception:
                 pass
 
-    active_pids = find_active_agent_pids()
-    unmonitored = []
-    for pid, kind in active_pids.items():
-        if pid not in registered_pids:
-            unmonitored.append({"pid": pid, "kind": kind})
-
-    return unmonitored
+    return filter_unmonitored(find_active_agent_pids(), registered_pids)

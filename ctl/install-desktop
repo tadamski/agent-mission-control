@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Install the notification .desktop entry (org.agenthub.Hub.desktop) for Agent Attention Hub.
+
+  install-desktop           write ~/.local/share/applications/org.agenthub.Hub.desktop (idempotent)
+  install-desktop --check   exit 0 if installed and up to date, else 1; writes nothing
+
+AGENT_HUB_APPS_DIR overrides the applications directory (used by tests).
+"""
+import os
+import sys
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
+from ctl import desktop_entry
+
+def main():
+    args = sys.argv[1:]
+    if args not in ([], ["--check"]):
+        print("usage: install-desktop [--check]", file=sys.stderr)
+        return 2
+    path = desktop_entry.target_path()
+    if args == ["--check"]:
+        st = desktop_entry.status()
+        print(f"{path}: {st}")
+        return 0 if st == "OK" else 1
+    result = desktop_entry.install()
+    if result == "unchanged":
+        print(f"{path}: already up to date")
+    else:
+        print(f"{path}: {result} (Exec={desktop_entry.resolve_mch()})")
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())

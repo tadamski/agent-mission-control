@@ -9,7 +9,7 @@ import tomllib
 from . import config
 
 def compile_agents_cache() -> dict:
-    os.makedirs(config.HUB_RUNTIME_DIR, exist_ok=True)
+    config.ensure_runtime_dir()
     cache = {}
     if os.path.exists(config.AGENTS_DIR):
         for fname in os.listdir(config.AGENTS_DIR):

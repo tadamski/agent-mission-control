@@ -28,7 +28,41 @@ def _apply_window_hygiene(win_id: int, timeout: float = 3.0) -> bool:
             return False
         time.sleep(0.1)
 
-def launch_session(name: str = None, agent: str = "bob", cwd: str = None, command: str = None) -> int:
+class LaunchResult(int):
+    """Window id (0 if not found) that also carries `hub_ok`: False if the hub never got the registration."""
+    def __new__(cls, win_id: int, hub_ok: bool = True):
+        obj = super().__new__(cls, win_id)
+        obj.hub_ok = hub_ok
+        return obj
+
+def _register_with_hub(sock_path: str, event: dict) -> bool:
+    """Connect-only probe, then a blocking (1s timeout) send. True only if the datagram was handed to the hub."""
+    try:
+        probe = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        try:
+            probe.connect(sock_path)
+        finally:
+            probe.close()
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        try:
+            sock.settimeout(1.0)
+            sock.sendto(json.dumps(event).encode("utf-8"), sock_path)
+        finally:
+            sock.close()
+        return True
+    except OSError:
+        return False
+
+def _notify_failure(msg: str) -> None:
+    """Best-effort desktop notification; ignored if notify-send is missing or slow."""
+    try:
+        subprocess.run(["notify-send", "-u", "critical", "-a", "Agent Attention Hub",
+                        "Agent session not registered", msg],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+def launch_session(name: str = None, agent: str = "bob", cwd: str = None, command: str = None) -> LaunchResult:
     # Default directory is always user home (/home/tomek) unless explicitly overridden
     default_home = os.path.expanduser("~")
     cwd = os.path.abspath(cwd or default_home)
@@ -85,40 +119,40 @@ def launch_session(name: str = None, agent: str = "bob", cwd: str = None, comman
     else:
         print(f"[Launcher] Warning: Window title search timed out. Window will be matched by PID.")
 
-    # Immediately register session with hub daemon so it appears on HUD / Tray instantly
-    try:
-        runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-        sock_path = os.path.join(os.environ.get("AGENT_HUB_DIR") or os.path.join(runtime_dir, "agent-hub"), "hub.sock")
-        init_event = {
-            "schema_version": 2,
-            "ts": time.time(),
-            "agent": {"kind": agent, "version": None},
-            "session": {
-                "id": name,
-                "pid": proc.pid,
-                "name": name,
-                "group": "default",
-                "cwd": cwd,
-                "project_name": os.path.basename(cwd)
-            },
-            "terminal": {
-                "tty": None,
-                "scope": None,
-                "ptyxis_tab": None,
-                "kitty_window_id": None,
-                "x11_win_id": win_id
-            },
-            "event": {
-                "type": "activity",
-                "tool": "session_spawn",
-                "summary": f"Starting {agent} in {cwd}"
-            }
+    # Immediately register session with hub daemon so it appears on HUD / Tray instantly.
+    # Failure here must never be silent: the user would see a window the hub never hears about.
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    sock_path = os.path.join(os.environ.get("AGENT_HUB_DIR") or os.path.join(runtime_dir, "agent-hub"), "hub.sock")
+    init_event = {
+        "schema_version": 2,
+        "ts": time.time(),
+        "agent": {"kind": agent, "version": None},
+        "session": {
+            "id": name,
+            "pid": proc.pid,
+            "name": name,
+            "group": "default",
+            "cwd": cwd,
+            "project_name": os.path.basename(cwd)
+        },
+        "terminal": {
+            "tty": None,
+            "scope": None,
+            "ptyxis_tab": None,
+            "kitty_window_id": None,
+            "x11_win_id": win_id
+        },
+        "event": {
+            "type": "activity",
+            "tool": "session_spawn",
+            "summary": f"Starting {agent} in {cwd}"
         }
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-        sock.setblocking(False)
-        sock.sendto(json.dumps(init_event).encode("utf-8"), sock_path)
-        sock.close()
-    except Exception:
-        pass
+    }
+    hub_ok = _register_with_hub(sock_path, init_event)
+    if not hub_ok:
+        msg = (f"[Launcher] ERROR: hub not reachable at {sock_path}; session '{name}' will NOT appear "
+               f"in HUD/tray. Run: systemctl --user restart agent-hub.service")
+        print(msg, file=sys.stderr, flush=True)
+        _notify_failure(msg)
 
-    return win_id or 0
+    return LaunchResult(win_id or 0, hub_ok)
