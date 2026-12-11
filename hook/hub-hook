@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Agent Attention Hub — Fast Hook Shim (hub-hook).
+
+Executed synchronously in agent critical path.
+Frozen standard imports: sys, os, socket, json, time.
+Non-blocking SOCK_DGRAM transmission to Hub socket. Fail-open.
+"""
+import sys
+import os
+import socket
+import json
+import time
+
+def get_nested(d, path, default=None):
+    if not d or not path:
+        return default
+    curr = d
+    for part in path.split("."):
+        if isinstance(curr, dict):
+            curr = curr.get(part)
+        elif isinstance(curr, list) and part.isdigit():
+            idx = int(part)
+            curr = curr[idx] if 0 <= idx < len(curr) else None
+        else:
+            return default
+        if curr is None:
+            return default
+    return curr
+
+def resolve_tty(ppid):
+    try:
+        return os.readlink(f"/proc/{ppid}/fd/0")
+    except Exception:
+        try:
+            return os.readlink("/proc/self/fd/0")
+        except Exception:
+            return None
+
+def resolve_scope_and_tab(ppid):
+    scope = None
+    tab_uuid = os.environ.get("PTYXIS_TAB")
+    for p in (f"/proc/{ppid}/cgroup", "/proc/self/cgroup"):
+        try:
+            with open(p, "r") as f:
+                for line in f:
+                    if not scope and ("ptyxis-spawn-" in line or "app.slice" in line or "session" in line):
+                        scope = line.strip().split(":")[-1]
+                    if not tab_uuid and "ptyxis-spawn-" in line:
+                        parts = line.strip().split("ptyxis-spawn-")
+                        if len(parts) > 1:
+                            tab_uuid = parts[1].split(".scope")[0]
+        except Exception:
+            pass
+    return scope, tab_uuid
+
+def main():
+    agent_kind = "generic"
+    for i in range(1, len(sys.argv)):
+        if sys.argv[i] == "--agent" and i + 1 < len(sys.argv):
+            agent_kind = sys.argv[i + 1]
+            break
+
+    raw_input = sys.stdin.read()
+    if not raw_input:
+        sys.exit(0)
+
+    try:
+        native_data = json.loads(raw_input)
+    except Exception:
+        sys.exit(0)
+
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    hub_dir = os.path.join(runtime_dir, "agent-hub")
+    cache_file = os.path.join(hub_dir, "agents-cache.json")
+    policy_file = os.path.join(hub_dir, "policy.json")
+    sock_path = os.path.join(hub_dir, "hub.sock")
+
+    agent_cfg = {}
+    if os.path.exists(cache_file):
+        try:
+            with open(cache_file, "r") as f:
+                agent_cfg = json.load(f).get(agent_kind, {})
+        except Exception:
+            pass
+
+    native_event = native_data.get("hook_event_name") or native_data.get("event")
+    event_map = agent_cfg.get("event_map", {})
+    normalized_type = event_map.get(native_event, "activity")
+
+    tool_name = native_data.get(agent_cfg.get("tool_extractors", {}).get("tool_name_field", "tool_name"))
+    tool_use_id = native_data.get(agent_cfg.get("tool_extractors", {}).get("tool_use_id_field", "tool_use_id"))
+    prompt_id = native_data.get(agent_cfg.get("tool_extractors", {}).get("prompt_id_field", "prompt_id"))
+    decision = native_data.get("decision")
+
+    # Check special rules (e.g. question tools firing PreToolUse instead of PermissionRequest)
+    special_rules = agent_cfg.get("special_rules", {})
+    question_tools = special_rules.get("question_tools", [])
+    if tool_name in question_tools:
+        if normalized_type in ("tool_start", "needs_permission"):
+            normalized_type = "needs_answer"
+
+    # Extract summary
+    summary = None
+    options = None
+    if normalized_type == "needs_answer":
+        q_field = special_rules.get("question_prompt_field", "tool_input.question")
+        summary = get_nested(native_data, q_field)
+        opt_fields = special_rules.get("question_options_fields", [])
+        if opt_fields:
+            extracted_opts = [get_nested(native_data, f) for f in opt_fields]
+            options = [str(o) for o in extracted_opts if o is not None]
+    else:
+        cmd_field = agent_cfg.get("tool_extractors", {}).get("command_field", "tool_input.command")
+        summary = get_nested(native_data, cmd_field)
+        if not summary:
+            path_field = agent_cfg.get("tool_extractors", {}).get("file_path_field", "tool_input.path")
+            summary = get_nested(native_data, path_field)
+        if not summary and tool_name:
+            summary = tool_name
+
+    ppid = os.getppid()
+    pid = ppid
+    if agent_kind == "claude" and os.environ.get("CLAUDE_PID"):
+        try:
+            pid = int(os.environ["CLAUDE_PID"])
+        except ValueError:
+            pass
+
+    custom_name = os.environ.get("AGENT_HUB_SESSION") or native_data.get("session_name")
+    raw_sid = str(native_data.get("session_id") or "")
+    is_hex_hash = len(raw_sid) >= 16 and all(c in "0123456789abcdefABCDEF-_" for c in raw_sid)
+    session_id = custom_name or (raw_sid if raw_sid and not is_hex_hash else str(pid))
+    cwd = native_data.get("cwd") or os.getcwd()
+    project_name = os.path.basename(cwd) if cwd else None
+
+    if custom_name:
+        session_name = custom_name
+    elif not is_hex_hash and raw_sid and not raw_sid.isdigit():
+        session_name = raw_sid
+    elif project_name:
+        session_name = f"{project_name} ({pid})"
+    else:
+        session_name = f"{agent_kind}-{pid}"
+
+    tty_path = resolve_tty(ppid)
+    scope, ptyxis_tab = resolve_scope_and_tab(ppid)
+    group_name = os.environ.get("AGENT_HUB_GROUP")
+    kitty_win = os.environ.get("KITTY_WINDOW_ID")
+    kitty_window_id = int(kitty_win) if kitty_win and kitty_win.isdigit() else None
+    x11_win = os.environ.get("AGENT_HUB_X11_WINID") or os.environ.get("WINDOWID")
+    x11_win_id = int(x11_win) if x11_win and x11_win.isdigit() else None
+
+    auto_approved = False
+    # Auto-approve evaluation on PermissionRequest
+    if normalized_type in ("needs_permission", "needs_answer"):
+        disallowed = agent_cfg.get("auto_approve", {}).get("disallowed_tools", [])
+        if tool_name not in disallowed and os.path.exists(policy_file):
+            try:
+                with open(policy_file, "r") as pf:
+                    pol = json.load(pf)
+                if pol.get("enabled", False):
+                    expires_at = pol.get("expires_at", 0)
+                    if expires_at == 0 or time.time() < expires_at:
+                        template = agent_cfg.get("auto_approve", {}).get("template")
+                        if template:
+                            sys.stdout.write(template)
+                            sys.stdout.flush()
+                            auto_approved = True
+            except Exception:
+                pass
+
+    # Build Normalized Datagram (Schema v2)
+    normalized_event = {
+        "schema_version": 2,
+        "ts": time.time(),
+        "agent": {
+            "kind": agent_kind,
+            "version": agent_cfg.get("agent", {}).get("supported_versions", [None])[0]
+        },
+        "session": {
+            "id": session_id,
+            "pid": pid,
+            "name": session_name,
+            "group": group_name,
+            "cwd": cwd,
+            "project_name": project_name
+        },
+        "terminal": {
+            "tty": tty_path,
+            "scope": scope,
+            "ptyxis_tab": ptyxis_tab,
+            "kitty_window_id": kitty_window_id,
+            "x11_win_id": x11_win_id
+        },
+        "event": {
+            "type": "auto_approved" if auto_approved else normalized_type,
+            "tool_use_id": tool_use_id,
+            "prompt_id": prompt_id,
+            "tool": tool_name,
+            "summary": summary[:200] if summary else None,
+            "options": options,
+            "decision": decision
+        }
+    }
+
+    # Transmit via non-blocking SOCK_DGRAM
+    try:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        sock.setblocking(False)
+        payload = json.dumps(normalized_event).encode("utf-8")
+        sock.sendto(payload, sock_path)
+    except Exception:
+        pass
+    finally:
+        try:
+            sock.close()
+        except Exception:
+            pass
+
+if __name__ == "__main__":
+    main()

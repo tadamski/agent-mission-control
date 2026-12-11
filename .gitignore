@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.raw
+*.db
+*.db-shm
+*.db-wal
+lab/bob/runs/
+lab/bob/home-r2/
+lab/claude/ws-r2/cfg/
+lab/claude/ws-reload/.git/
+lab/**/*.out
+lab/**/events*.jsonl
+.env
+*.key

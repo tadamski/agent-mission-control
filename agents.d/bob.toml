@@ -1,0 +1,44 @@
+[agent]
+kind = "bob"
+display_name = "IBM Bob Shell"
+supported_versions = ["2.1.0"]
+
+[capabilities]
+has_resolution_event = true  # PermissionResolved is authoritative for wait:permission; auto_approved does NOT clear waits
+
+[locator]
+strategy = "ppid_fd0"
+session_id_field = "session_id"
+cwd_field = "cwd"
+
+[event_map]
+SessionStart       = "session_start"
+SessionEnd         = "session_end"
+PreToolUse         = "tool_start"
+PermissionRequest  = "needs_permission"
+PermissionResolved = "wait_resolved"
+PostToolUse        = "tool_end"
+UserPromptSubmit   = "prompt_submit"
+Stop               = "turn_done"
+Notification       = "agent_notification"
+
+[tool_extractors]
+tool_name_field = "tool_name"
+tool_use_id_field = "tool_use_id"
+command_field   = "tool_input.command"
+file_path_field = "tool_input.path"
+
+[special_rules]
+question_tools = ["ask_followup_question"]
+question_prompt_field = "tool_input.question"
+question_options_fields = [
+  "tool_input.suggestion_a",
+  "tool_input.suggestion_b",
+  "tool_input.suggestion_c",
+  "tool_input.suggestion_d"
+]
+
+[auto_approve]
+response_format = "nested_hook_output"
+template = '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
+disallowed_tools = ["ask_followup_question"]

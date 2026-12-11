@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Agent Attention Hub — Dedicated Window Launcher (agent-launch)."""
+import os
+import sys
+import argparse
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
+from ctl.agent_launch_impl import launch_session
+
+def main():
+    parser = argparse.ArgumentParser(description="Launch an agent in a dedicated X11 window with HUD jump support.")
+    parser.add_argument("name", nargs="?", default=None, help="Distinctive session name (defaults to folder name)")
+    parser.add_argument("--agent", default="bob", help="Agent executable (default: bob)")
+    parser.add_argument("--cwd", default=None, help="Working directory (default: current dir)")
+    parser.add_argument("--cmd", default=None, help="Custom command to run instead of agent name")
+
+    args = parser.parse_args()
+    launch_session(name=args.name, agent=args.agent, cwd=args.cwd, command=args.cmd)
+
+if __name__ == "__main__":
+    main()

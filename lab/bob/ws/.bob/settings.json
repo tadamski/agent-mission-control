@@ -1,0 +1,114 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/tomek/workspace/bob-notify-hub/lab/bob/hook.py"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/tomek/workspace/bob-notify-hub/lab/bob/hook.py"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/tomek/workspace/bob-notify-hub/lab/bob/hook.py"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/tomek/workspace/bob-notify-hub/lab/bob/hook.py"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/tomek/workspace/bob-notify-hub/lab/bob/hook.py"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/tomek/workspace/bob-notify-hub/lab/bob/hook.py"
+          }
+        ]
+      }
+    ],
+    "PermissionResolved": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/tomek/workspace/bob-notify-hub/lab/bob/hook.py"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/tomek/workspace/bob-notify-hub/lab/bob/hook.py"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/tomek/workspace/bob-notify-hub/lab/bob/hook.py"
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/tomek/workspace/bob-notify-hub/lab/bob/hook.py"
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/tomek/workspace/bob-notify-hub/lab/bob/hook.py"
+          }
+        ]
+      }
+    ]
+  }
+}

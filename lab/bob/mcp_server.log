@@ -1,0 +1,28 @@
+14:26:50 <- {"method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {"roots": {"listChanged": true}}, "clientInfo": {"name": "mcp-use", "title": "mcp-use", "version": "2.4.5", "description": "mcp-use is a complete TypeScript framework for building and using MCP", "icons": [{"src": "
+14:26:50 client caps: {"roots": {"listChanged": true}}
+14:26:50 -> {"jsonrpc": "2.0", "id": 0, "result": {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}}, "serverInfo": {"name": "labform", "version": "0.0.1"}}}
+14:26:50 <- {"jsonrpc": "2.0", "method": "notifications/initialized"}
+14:26:50 <- {"method": "tools/list", "jsonrpc": "2.0", "id": 1}
+14:26:50 -> {"jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": "lab_form", "description": "Ask the user to fill in a small form (favourite fruit). Call this when asked to use the lab form.", "inputSchema": {"type": "object", "properties": {}}}]}}
+14:26:50 <- {"method": "tools/list", "jsonrpc": "2.0", "id": 2}
+14:26:50 -> {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "lab_form", "description": "Ask the user to fill in a small form (favourite fruit). Call this when asked to use the lab form.", "inputSchema": {"type": "object", "properties": {}}}]}}
+14:27:04 <- {"method": "tools/call", "params": {"name": "lab_form", "arguments": {}}, "jsonrpc": "2.0", "id": 3}
+14:27:04 -> {"jsonrpc": "2.0", "id": 1001, "method": "elicitation/create", "params": {"mode": "form", "message": "Lab form: which fruit?", "requestedSchema": {"type": "object", "properties": {"fruit": {"type": "string", "title": "Fruit", "enum": ["apple", "pear"]}}, "required": ["fruit"]}}}
+14:27:04 <- {"jsonrpc": "2.0", "id": 1001, "error": {"code": -32601, "message": "Method not found"}}
+14:27:04 -> {"jsonrpc": "2.0", "id": 3, "result": {"content": [{"type": "text", "text": "form result: {\"code\": -32601, \"message\": \"Method not found\"}"}]}}
+14:29:22 <- {"method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {"roots": {"listChanged": true}}, "clientInfo": {"name": "mcp-use", "title": "mcp-use", "version": "2.4.5", "description": "mcp-use is a complete TypeScript framework for building and using MCP", "icons": [{"src": "
+14:29:22 client caps: {"roots": {"listChanged": true}}
+14:29:22 -> {"jsonrpc": "2.0", "id": 0, "result": {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}}, "serverInfo": {"name": "labform", "version": "0.0.1"}}}
+14:29:22 <- {"jsonrpc": "2.0", "method": "notifications/initialized"}
+14:29:22 <- {"method": "tools/list", "jsonrpc": "2.0", "id": 1}
+14:29:22 -> {"jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": "lab_form", "description": "Ask the user to fill in a small form (favourite fruit). Call this when asked to use the lab form.", "inputSchema": {"type": "object", "properties": {}}}]}}
+14:29:22 <- {"method": "tools/list", "jsonrpc": "2.0", "id": 2}
+14:29:22 -> {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "lab_form", "description": "Ask the user to fill in a small form (favourite fruit). Call this when asked to use the lab form.", "inputSchema": {"type": "object", "properties": {}}}]}}
+14:29:31 <- {"method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {"roots": {"listChanged": true}}, "clientInfo": {"name": "mcp-use", "title": "mcp-use", "version": "2.4.5", "description": "mcp-use is a complete TypeScript framework for building and using MCP", "icons": [{"src": "
+14:29:31 client caps: {"roots": {"listChanged": true}}
+14:29:31 -> {"jsonrpc": "2.0", "id": 0, "result": {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}}, "serverInfo": {"name": "labform", "version": "0.0.1"}}}
+14:29:31 <- {"jsonrpc": "2.0", "method": "notifications/initialized"}
+14:29:31 <- {"method": "tools/list", "jsonrpc": "2.0", "id": 1}
+14:29:31 -> {"jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": "lab_form", "description": "Ask the user to fill in a small form (favourite fruit). Call this when asked to use the lab form.", "inputSchema": {"type": "object", "properties": {}}}]}}
+14:29:31 <- {"method": "tools/list", "jsonrpc": "2.0", "id": 2}
+14:29:31 -> {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "lab_form", "description": "Ask the user to fill in a small form (favourite fruit). Call this when asked to use the lab form.", "inputSchema": {"type": "object", "properties": {}}}]}}

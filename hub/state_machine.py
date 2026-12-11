@@ -1,0 +1,220 @@
+# -*- coding: utf-8 -*-
+"""Agent Attention Hub — Correlated State Machine & Layered Clearing.
+
+Implements the strictly correlated outstanding-wait model with debounce and capability gating.
+"""
+import asyncio
+import time
+from typing import Dict, Any, Optional
+from . import config
+from .registry import SessionRegistry, RegisteredSession, WaitItem
+from .policy import PolicyManager
+from .sinks import notifications, audio, tray
+
+class StateMachine:
+    def __init__(self, registry: SessionRegistry, policy_mgr: PolicyManager,
+                 notif_mgr: notifications.NotificationManager,
+                 tray_mgr: tray.TrayManager, agents_cache: Dict[str, Any]):
+        self.registry = registry
+        self.policy_mgr = policy_mgr
+        self.notif_mgr = notif_mgr
+        self.tray_mgr = tray_mgr
+        self.agents_cache = agents_cache
+        self.debounce_tasks: Dict[str, asyncio.Task] = {}  # item_key -> asyncio.Task
+        self.idle_tasks: Dict[str, asyncio.Task] = {}      # session_id -> asyncio.Task
+
+    def _get_agent_capability(self, agent_kind: str, cap_name: str, default: Any = False) -> Any:
+        cfg = self.agents_cache.get(agent_kind, {})
+        return cfg.get("capabilities", {}).get(cap_name, default)
+
+    def _make_correlation_key(self, agent_kind: str, event_data: dict) -> str:
+        tool_use_id = event_data.get("tool_use_id")
+        if tool_use_id:
+            return tool_use_id
+        prompt_id = event_data.get("prompt_id") or "default_prompt"
+        tool_name = event_data.get("tool") or "tool"
+        return f"{prompt_id}:{tool_name}"
+
+    async def handle_event(self, datagram: dict):
+        event_obj = datagram.get("event", {})
+        ev_type = event_obj.get("type", "activity")
+        sess_data = datagram.get("session", {})
+        agent_data = datagram.get("agent", {})
+        term_data = datagram.get("terminal", {})
+
+        # 0. Control Commands (from HUD / agentctl)
+        if ev_type == "control":
+            action = event_obj.get("action")
+            if action == "set_auto":
+                enabled = bool(event_obj.get("enabled", False))
+                duration = int(event_obj.get("duration", 1800)) if enabled else 0
+                self.policy_mgr.set_auto_approve(enabled, duration_seconds=duration)
+            elif action == "set_sound":
+                enabled = bool(event_obj.get("enabled", True))
+                self.policy_mgr.set_sound_enabled(enabled)
+            elif action == "jump":
+                sid = str(event_obj.get("session_id", ""))
+                if sid:
+                    from .jump import jump_to_session
+                    sess = self.registry.sessions.get(sid)
+                    if sess:
+                        jump_to_session(sess)
+            self._refresh_ui()
+            return
+
+        session_id = str(sess_data.get("id"))
+        session_name = sess_data.get("name")
+        pid = int(sess_data.get("pid", 0))
+        agent_kind = agent_data.get("kind", "generic")
+        cwd = sess_data.get("cwd", "")
+        group = sess_data.get("group")
+        tty = term_data.get("tty")
+        scope = term_data.get("scope")
+        ptyxis_tab = term_data.get("ptyxis_tab")
+        kitty_window_id = term_data.get("kitty_window_id")
+        x11_win_id = term_data.get("x11_win_id")
+
+        session = self.registry.get_or_create(
+            session_id=session_id, pid=pid, agent_kind=agent_kind, cwd=cwd,
+            name=session_name,
+            tty=tty, scope=scope, ptyxis_tab=ptyxis_tab, group=group,
+            kitty_window_id=kitty_window_id, x11_win_id=x11_win_id
+        )
+
+        tool_name = event_obj.get("tool")
+        summary = event_obj.get("summary") or tool_name or "Action required"
+        corr_key = self._make_correlation_key(agent_kind, event_obj)
+
+        has_res_event = self._get_agent_capability(agent_kind, "has_resolution_event", False)
+
+        # 1. Entering Wait: needs_permission | needs_answer | needs_form
+        if ev_type in ("needs_permission", "needs_answer", "needs_form"):
+            wait_type = "permission" if ev_type == "needs_permission" else ("answer" if ev_type == "needs_answer" else "form")
+            item = {
+                "correlation_id": corr_key,
+                "wait_type": wait_type,
+                "tool_name": tool_name,
+                "summary": summary,
+                "created_ts": time.time(),
+                "debounce_active": True,
+                "notified": False
+            }
+            items = session.outstanding_waits.setdefault(corr_key, [])
+            items.append(item)
+            session.status = "WAITING"
+
+            # Cancel any existing idle timer
+            if session_id in self.idle_tasks:
+                self.idle_tasks[session_id].cancel()
+                del self.idle_tasks[session_id]
+
+            # Schedule debounce task
+            task_key = f"{session_id}:{corr_key}:{len(items)-1}"
+            self.debounce_tasks[task_key] = asyncio.create_task(
+                self._debounce_and_notify(session_id, corr_key, item, task_key)
+            )
+
+        # 2. Auto-Approved Event
+        elif ev_type == "auto_approved":
+            self.policy_mgr.record_audit(session_id, tool_name or "tool", summary)
+            # Only clear automatically for agents WITHOUT resolution event (Claude)
+            if not has_res_event:
+                self._pop_wait_item(session, corr_key)
+
+        # 3. Explicit Resolution: wait_resolved (PermissionResolved / ElicitationResult)
+        elif ev_type == "wait_resolved":
+            self._pop_wait_item(session, corr_key)
+
+        # 4. Tool Finished: tool_end | batch_end (PostToolUse / PostToolBatch)
+        elif ev_type in ("tool_end", "batch_end"):
+            # Clears wait:answer (Bob) or serves as correlated fallback
+            self._pop_wait_item(session, corr_key)
+            if session.total_waits_count() == 0 and session.status == "WAITING":
+                session.status = "WORKING"
+
+        # 5. Turn Done (Stop)
+        elif ev_type == "turn_done":
+            if session.total_waits_count() == 0:
+                session.status = "TURN_DONE"
+                audio.play_complete(self.policy_mgr)
+                # Schedule 60s idle timer
+                if session_id in self.idle_tasks:
+                    self.idle_tasks[session_id].cancel()
+                self.idle_tasks[session_id] = asyncio.create_task(
+                    self._idle_timer(session_id)
+                )
+
+        # 6. Prompt Submitted (UserPromptSubmit)
+        elif ev_type == "prompt_submit":
+            if session_id in self.idle_tasks:
+                self.idle_tasks[session_id].cancel()
+                del self.idle_tasks[session_id]
+            if session.total_waits_count() == 0:
+                session.status = "WORKING"
+
+        # 7. Session End
+        elif ev_type == "session_end":
+            self.notif_mgr.withdraw_notification(session_id)
+            self.registry.remove_session(session_id)
+
+        self._refresh_ui()
+        self.registry.save_to_disk()
+
+    def _pop_wait_item(self, session: RegisteredSession, corr_key: str):
+        if corr_key in session.outstanding_waits:
+            items = session.outstanding_waits[corr_key]
+            if items:
+                items.pop(0) # Pop FIFO
+            if not items:
+                del session.outstanding_waits[corr_key]
+
+        if session.total_waits_count() == 0:
+            session.status = "WORKING"
+            self.notif_mgr.withdraw_notification(session.id)
+
+    async def _debounce_and_notify(self, session_id: str, corr_key: str, item: dict, task_key: str):
+        try:
+            await asyncio.sleep(config.DEBOUNCE_DELAY_SECONDS)
+            session = self.registry.sessions.get(session_id)
+            if not session:
+                return
+
+            items = session.outstanding_waits.get(corr_key, [])
+            if item in items:
+                item["debounce_active"] = False
+                item["notified"] = True
+                audio.play_attention(self.policy_mgr)
+                title = f"[{session.agent_kind or 'Agent'}] {session.name} needs approval"
+                body = item.get("summary") or "Action required"
+                self.notif_mgr.post_wait_notification(
+                    session_id=session_id,
+                    title=title,
+                    body=body,
+                    wait_type=item.get("wait_type", "permission"),
+                    ptyxis_tab=session.ptyxis_tab
+                )
+                self._refresh_ui()
+                self.registry.save_to_disk()
+        except asyncio.CancelledError:
+            pass
+        finally:
+            self.debounce_tasks.pop(task_key, None)
+
+    async def _idle_timer(self, session_id: str):
+        try:
+            await asyncio.sleep(config.IDLE_TIMEOUT_SECONDS)
+            session = self.registry.sessions.get(session_id)
+            if session and session.status == "TURN_DONE":
+                session.status = "IDLE"
+                self._refresh_ui()
+                self.registry.save_to_disk()
+        except asyncio.CancelledError:
+            pass
+        finally:
+            self.idle_tasks.pop(session_id, None)
+
+    def _refresh_ui(self):
+        auto_active = self.policy_mgr.is_active()
+        time_rem = self.policy_mgr.get_time_remaining()
+        sound_on = self.policy_mgr.is_sound_enabled()
+        self.tray_mgr.update_badge(self.registry.sessions, auto_active=auto_active, time_remaining=time_rem, sound_enabled=sound_on)

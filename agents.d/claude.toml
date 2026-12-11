@@ -1,0 +1,42 @@
+[agent]
+kind = "claude"
+display_name = "Claude Code"
+supported_versions = ["2.1.336"]
+
+[capabilities]
+has_resolution_event = false # No native PermissionResolved; auto_approved clears permission waits
+
+[locator]
+strategy = "env_claude_pid"
+session_id_field = "session_id"
+cwd_field = "cwd"
+
+[event_map]
+SessionStart      = "session_start"
+SessionEnd        = "session_end"
+PreToolUse        = "tool_start"
+PermissionRequest = "needs_permission"
+Elicitation       = "needs_form"
+ElicitationResult = "wait_resolved"
+PostToolUse       = "tool_end"
+PostToolBatch     = "batch_end"
+UserPromptSubmit  = "prompt_submit"
+Stop              = "turn_done"
+Notification      = "agent_notification"
+
+[tool_extractors]
+tool_name_field = "tool_name"
+tool_use_id_field = "tool_use_id"
+prompt_id_field = "prompt_id"
+command_field   = "tool_input.command"
+file_path_field = "tool_input.file_path"
+suggestions_field = "permission_suggestions"
+
+[special_rules]
+question_tools = ["AskUserQuestion"]
+question_prompt_field = "tool_input.questions[0].question"
+
+[auto_approve]
+response_format = "nested_hook_output"
+template = '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
+disallowed_tools = ["AskUserQuestion", "ExitPlanMode"]

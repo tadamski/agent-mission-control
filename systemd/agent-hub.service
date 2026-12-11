@@ -1,0 +1,14 @@
+[Unit]
+Description=Agent Attention Hub Daemon
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/workspace/bob-notify-hub/hub/main.py
+Restart=on-failure
+RestartSec=2
+Environment=PYTHONPATH=%h/workspace/bob-notify-hub
+
+[Install]
+WantedBy=default.target

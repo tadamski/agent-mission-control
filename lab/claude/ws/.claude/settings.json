@@ -1,0 +1,232 @@
+{
+ "hooks": {
+  "SessionStart": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "SessionEnd": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "UserPromptSubmit": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "PreToolUse": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "PermissionRequest": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "PermissionDenied": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "PostToolUse": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "PostToolUseFailure": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "Notification": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "SubagentStart": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "SubagentStop": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "Stop": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "StopFailure": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "Elicitation": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "ElicitationResult": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "PreCompact": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "PostCompact": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "MessageDisplay": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "PostToolBatch": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "CwdChanged": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "InstructionsLoaded": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ],
+  "ConfigChange": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/home/tomek/workspace/bob-notify-hub/lab/claude/log_hook.py"
+     }
+    ]
+   }
+  ]
+ },
+ "permissions": {
+  "deny": [
+   "Bash(touch /tmp/lab-claude-deny*)"
+  ],
+  "ask": [
+   "Bash(touch /tmp/lab-claude-ask*)"
+  ]
+ }
+}

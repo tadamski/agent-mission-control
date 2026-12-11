@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Agent Attention Hub — Control CLI (agentctl).
+
+Commands:
+  status                   Show Hub status and summary
+  list                     List all registered sessions and wait queues
+  auto on|off [--for 30m]  Toggle auto-approve mode
+  doctor                   Scan active processes and report unmonitored sessions
+  mark <name> [--group G]  Register a manual terminal pane
+"""
+import sys
+import os
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+import time
+import json
+import socket
+import argparse
+
+XDG_RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+HUB_RUNTIME_DIR = os.path.join(XDG_RUNTIME_DIR, "agent-hub")
+REGISTRY_PATH = os.path.join(HUB_RUNTIME_DIR, "registry.json")
+POLICY_PATH = os.path.join(HUB_RUNTIME_DIR, "policy.json")
+SOCKET_PATH = os.path.join(HUB_RUNTIME_DIR, "hub.sock")
+
+def load_json(p):
+    if os.path.exists(p):
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {}
+
+def save_policy(pdata):
+    os.makedirs(HUB_RUNTIME_DIR, exist_ok=True)
+    tmp = POLICY_PATH + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with open(fd, "w", encoding="utf-8") as f:
+        json.dump(pdata, f, indent=2)
+    os.replace(tmp, POLICY_PATH)
+
+def cmd_status(args):
+    reg = load_json(REGISTRY_PATH)
+    pol = load_json(POLICY_PATH)
+    sessions = reg.get("sessions", {})
+
+    print("=== Agent Attention Hub Status ===")
+    print(f"Hub Socket: {'ACTIVE' if os.path.exists(SOCKET_PATH) else 'NOT FOUND'}")
+    print(f"Active Sessions: {len(sessions)}")
+
+    waiting = [s for s in sessions.values() if s.get("status") == "WAITING" or sum(len(v) for v in s.get("outstanding_waits", {}).values()) > 0]
+    print(f"Sessions Waiting for Attention: {len(waiting)}")
+
+    auto_enabled = pol.get("enabled", False)
+    exp = pol.get("expires_at", 0)
+    rem = max(0, int(exp - time.time())) if exp > 0 else -1
+    auto_str = "OFF"
+    if auto_enabled:
+        auto_str = f"ON (expires in {rem//60}m {rem%60}s)" if rem > 0 else "ON (indefinite)"
+    print(f"Auto-Approve: {auto_str}")
+    sound_on = pol.get("sound_enabled", True)
+    print(f"Sound Alerts: {'ON 🔔' if sound_on else 'MUTED 🔇'}")
+
+def cmd_list(args):
+    reg = load_json(REGISTRY_PATH)
+    sessions = reg.get("sessions", {})
+    if not sessions:
+        print("No active sessions registered.")
+        return
+
+    print(f"{'PID':<8} {'KIND':<8} {'STATUS':<12} {'NAME':<24} {'SUMMARY / WAITING FOR'}")
+    print("-" * 80)
+    for sid, s in sessions.items():
+        pid = s.get("pid", 0)
+        kind = s.get("agent_kind") or s.get("kind", "agent")
+        st = s.get("status", "WORKING")
+        name = s.get("name", sid[:12])
+        waits = s.get("outstanding_waits", {})
+
+        summary = ""
+        for k, items in waits.items():
+            for item in items:
+                summary = f"[{item.get('wait_type')}] {item.get('summary', '')}"
+                break
+            if summary:
+                break
+
+        if not summary and st in ("TURN_DONE", "IDLE"):
+            summary = "Turn finished"
+
+        print(f"{pid:<8} {kind:<8} {st:<12} {name[:22]:<24} {summary[:40]}")
+
+def cmd_auto(args):
+    pol = load_json(POLICY_PATH)
+    if args.action == "on":
+        duration = 1800
+        if args.duration:
+            d_str = args.duration.lower()
+            if d_str.endswith("m"):
+                duration = int(d_str[:-1]) * 60
+            elif d_str.endswith("h"):
+                duration = int(d_str[:-1]) * 3600
+            elif d_str.isdigit():
+                duration = int(d_str)
+
+        pol["enabled"] = True
+        pol["expires_at"] = time.time() + duration if duration > 0 else 0
+        save_policy(pol)
+        print(f"Auto-approve enabled for {duration // 60} minutes.")
+    elif args.action == "off":
+        pol["enabled"] = False
+        pol["expires_at"] = 0
+        save_policy(pol)
+        print("Auto-approve disabled.")
+
+def cmd_sound(args):
+    pol = load_json(POLICY_PATH)
+    if args.action == "on":
+        pol["sound_enabled"] = True
+        save_policy(pol)
+        print("Sound alerts enabled (ring ON 🔔).")
+    elif args.action == "off":
+        pol["sound_enabled"] = False
+        save_policy(pol)
+        print("Sound alerts disabled (MUTED 🔇).")
+
+def cmd_doctor(args):
+    print("=== Agent Attention Hub Doctor ===")
+    from hub.liveness import reconcile_liveness
+    from hub.registry import SessionRegistry
+
+    reg = SessionRegistry()
+    reg.load_from_disk()
+    unmonitored = reconcile_liveness(reg)
+
+    print(f"Registered & Monitored Sessions: {len(reg.sessions)}")
+    if unmonitored:
+        print(f"\n[WARNING] Found {len(unmonitored)} UNMONITORED agent process(es):")
+        for u in unmonitored:
+            print(f"  - PID {u['pid']} ({u['kind']}): Running but received 0 hook events (check workspace folder trust)")
+    else:
+        print("All running agent processes are properly registered and monitored.")
+
+def cmd_mark(args):
+    payload = {
+        "schema_version": 2,
+        "ts": time.time(),
+        "agent": {"kind": "manual", "version": None},
+        "session": {
+            "id": f"manual-{os.getpid()}",
+            "pid": os.getpid(),
+            "group": args.group,
+            "cwd": os.getcwd(),
+            "project_name": args.name
+        },
+        "terminal": {
+            "tty": os.readlink("/proc/self/fd/0") if os.path.exists("/proc/self/fd/0") else None,
+            "scope": None,
+            "ptyxis_tab": os.environ.get("PTYXIS_TAB")
+        },
+        "event": {
+            "type": "manual_mark",
+            "tool_use_id": None,
+            "prompt_id": None,
+            "tool": None,
+            "summary": args.name
+        }
+    }
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        s.sendto(json.dumps(payload).encode("utf-8"), SOCKET_PATH)
+        s.close()
+        print(f"Marked pane as '{args.name}'" + (f" (group: {args.group})" if args.group else ""))
+    except Exception as e:
+        print(f"Error communicating with Hub: {e}")
+
+def cmd_jump(args):
+    from hub.registry import SessionRegistry
+    from hub.jump import jump_to_session
+
+    reg = SessionRegistry()
+    reg.load_from_disk()
+
+    target = args.target.strip()
+    session = reg.sessions.get(target)
+    if not session:
+        for s in reg.sessions.values():
+            if str(s.pid) == target or target.lower() in (s.name or "").lower():
+                session = s
+                break
+
+    if not session:
+        print(f"Session '{target}' not found in registry.")
+        return
+
+    print(f"Jumping to session {session.name} (PID: {session.pid}, TTY: {session.tty})...")
+    jump_to_session(session)
+
+def cmd_spawn(args):
+    from ctl import agent_launch
+    agent_launch.launch_session(
+        name=args.name,
+        agent=args.agent,
+        cwd=args.cwd,
+        command=args.cmd
+    )
+
+def main():
+    parser = argparse.ArgumentParser(description="Agent Attention Hub Control CLI")
+    sub = parser.add_subparsers(dest="command")
+
+    sub.add_parser("status", help="Show Hub status")
+    sub.add_parser("list", help="List registered sessions")
+    sub.add_parser("doctor", help="Run diagnostic health check")
+
+    p_auto = sub.add_parser("auto", help="Toggle auto-approve")
+    p_auto.add_argument("action", choices=["on", "off"], help="Enable or disable auto-approve")
+    p_auto.add_argument("--for", dest="duration", default="30m", help="Duration (e.g. 30m, 1h)")
+
+    p_sound = sub.add_parser("sound", help="Toggle sound alerts (ring)")
+    p_sound.add_argument("action", choices=["on", "off"], help="Enable (on) or mute (off) sound alerts")
+
+    p_mark = sub.add_parser("mark", help="Register manual terminal pane")
+    p_mark.add_argument("name", help="Display name for this pane")
+    p_mark.add_argument("--group", help="Optional group tag")
+
+    p_jump = sub.add_parser("jump", help="Focus/redirect to a terminal session")
+    p_jump.add_argument("target", help="Session ID, PID, or name prefix")
+
+    p_spawn = sub.add_parser("spawn", help="Spawn agent in dedicated X11 window with hygiene")
+    p_spawn.add_argument("name", nargs="?", default=None, help="Distinctive session name")
+    p_spawn.add_argument("--agent", default="bob", help="Agent binary (default: bob)")
+    p_spawn.add_argument("--cwd", default=None, help="Working directory")
+    p_spawn.add_argument("--cmd", default=None, help="Custom command")
+
+    args = parser.parse_args()
+    if args.command == "status":
+        cmd_status(args)
+    elif args.command == "list":
+        cmd_list(args)
+    elif args.command == "auto":
+        cmd_auto(args)
+    elif args.command == "doctor":
+        cmd_doctor(args)
+    elif args.command == "sound":
+        cmd_sound(args)
+    elif args.command == "mark":
+        cmd_mark(args)
+    elif args.command == "jump":
+        cmd_jump(args)
+    elif args.command == "spawn":
+        cmd_spawn(args)
+    else:
+        parser.print_help()
+
+if __name__ == "__main__":
+    main()
