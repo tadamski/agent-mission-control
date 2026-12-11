@@ -16,7 +16,7 @@ from gi.repository import Gtk, Adw, Gdk, GLib
 
 from hub.backends import get_backend
 from hub.registry import RegisteredSession
-from .state import HudStateClient
+from .state import HudStateClient, auto_state, auto_caption
 
 DURATION_OPTIONS = [
     ("15m", 15 * 60, "15 min"),
@@ -69,6 +69,8 @@ class HudWindow(Adw.ApplicationWindow):
         # Subscribe to state changes
         self.state_client.on_change = self.refresh_ui
         self.refresh_ui()
+        self._auto_tick_id = GLib.timeout_add_seconds(5, self._on_auto_tick)
+        self.connect("destroy", lambda w: GLib.source_remove(self._auto_tick_id))
 
     def _build_header_controls(self):
         # [+ New Session] Button
@@ -99,8 +101,13 @@ class HudWindow(Adw.ApplicationWindow):
         auto_box.append(auto_label)
 
         self.auto_switch = Gtk.Switch()
+        self._syncing_auto = False
         self.auto_switch.connect("state-set", self._on_auto_switch_changed)
         auto_box.append(self.auto_switch)
+
+        self.auto_caption = Gtk.Label(label="OFF")
+        self.auto_caption.add_css_class("caption")
+        auto_box.append(self.auto_caption)
 
         # Duration Dropdown
         dropdown_strings = [d[2] for d in DURATION_OPTIONS]
@@ -152,6 +159,8 @@ class HudWindow(Adw.ApplicationWindow):
         self.show_toast(f"Sound alerts: {'Enabled 🔔' if new_sound else 'Muted 🔇'}")
 
     def _on_auto_switch_changed(self, switch, state):
+        if self._syncing_auto:  # programmatic update from policy.json: never echo a control datagram
+            return False
         duration_idx = self.duration_dropdown.get_selected()
         duration_secs = DURATION_OPTIONS[duration_idx][1] if state else 0
         self.state_client.set_auto_approve(state, duration_seconds=duration_secs)
@@ -171,15 +180,30 @@ class HudWindow(Adw.ApplicationWindow):
         toast.set_timeout(3)
         self.toast_overlay.add_toast(toast)
 
+    def _update_auto_ui(self):
+        # Switch + caption derive from expires_at, exactly as the hook judges it (never from `enabled` alone)
+        pol = self.state_client.policy
+        now = time.time()
+        auto_on, _ = auto_state(pol, now)
+        if self.auto_switch.get_active() != auto_on:
+            self._syncing_auto = True
+            try:
+                self.auto_switch.set_active(auto_on)
+            finally:
+                self._syncing_auto = False
+        self.auto_caption.set_text(auto_caption(pol, now))
+
+    def _on_auto_tick(self):
+        self._update_auto_ui()
+        return GLib.SOURCE_CONTINUE
+
     def refresh_ui(self):
         # Update Header controls state from policy
         pol = self.state_client.policy
         sound_on = pol.get("sound_enabled", True)
         self.sound_btn.set_icon_name("audio-volume-high-symbolic" if sound_on else "audio-volume-muted-symbolic")
 
-        auto_on = pol.get("enabled", False)
-        if self.auto_switch.get_active() != auto_on:
-            self.auto_switch.set_active(auto_on)
+        self._update_auto_ui()
 
         # Clear existing cards
         while child := self.cards_container.get_first_child():

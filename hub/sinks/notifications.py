@@ -128,6 +128,16 @@ class NotificationManager:
 
         self.app.send_notification(notif_id, notif)
 
+    def post_notice(self, notif_id: str, title: str, body: str):
+        """Plain informational notification: no default action, no focus-session."""
+        if not GIO_AVAILABLE or not self.app:
+            return
+        notif = Gio.Notification.new(title)
+        notif.set_body(body)
+        notif.set_priority(Gio.NotificationPriority.HIGH)
+        notif.set_icon(Gio.ThemedIcon.new("dialog-information"))
+        self.app.send_notification(notif_id, notif)
+
     def withdraw_notification(self, session_id: str):
         if not GIO_AVAILABLE or not self.app:
             return

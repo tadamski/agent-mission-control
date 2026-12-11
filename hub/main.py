@@ -90,6 +90,7 @@ class HubDaemon:
     async def run(self):
         print("[Hub] Starting Agent Attention Hub Daemon...")
         self.registry.load_from_disk()
+        self.state_machine.reschedule_policy_expiry()  # already-expired policy fires (and notifies) immediately
         transport = await start_socket_server(self.state_machine)
         self.state_machine._refresh_ui()
 

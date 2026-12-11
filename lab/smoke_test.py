@@ -76,6 +76,9 @@ async def test_suite():
             def __init__(self):
                 self.posted = []
                 self.withdrawn = []
+                self.notices = []
+            def post_notice(self, notif_id, title, body):
+                self.notices.append({"id": notif_id, "title": title, "body": body})
             def post_wait_notification(self, session_id, title, body, wait_type, ptyxis_tab=None):
                 self.posted.append({"session_id": session_id, "title": title, "body": body, "type": wait_type})
             def withdraw_notification(self, session_id):
@@ -362,6 +365,48 @@ async def test_suite():
             disk_audit = json.load(pf).get("audit_log", [])
         assert any(e.get("session_id") == "bob-trace-a" for e in disk_audit), f"Audit not persisted: {disk_audit}"
         print(f"[10d] Hook Decision Trace (0600, no sensitive data) + persisted audit: {PASS}")
+
+        # 10e. Auto-approve expiry: daemon timer flips the flag, notifies exactly once; HUD state is derived
+        from hud.state import auto_state, auto_caption
+        now = 1000.0
+        assert auto_state({"enabled": True, "expires_at": now + 720}, now) == (True, 720)
+        assert auto_state({"enabled": True, "expires_at": 0}, now) == (True, -1)
+        assert auto_state({"enabled": True, "expires_at": now - 5}, now) == (False, 0), "enabled-but-expired must be OFF"
+        assert auto_state({"enabled": True, "expires_at": now}, now) == (False, 0), "expiry boundary is inclusive, like the hook"
+        assert auto_state({"enabled": False, "expires_at": 0}, now) == (False, 0)
+        assert auto_state({"enabled": False, "expires_at": now + 720}, now) == (False, 0)
+        assert auto_caption({"enabled": True, "expires_at": now + 720}, now) == "ON · 12 min left"
+        assert auto_caption({"enabled": True, "expires_at": now + 20}, now) == "ON · 20 s left"
+        assert auto_caption({"enabled": True, "expires_at": 0}, now) == "ON · indefinite"
+        assert auto_caption({"enabled": True, "expires_at": now - 5}, now) == "OFF · expired"
+        assert auto_caption({"enabled": False, "expires_at": now - 5}, now) == "OFF · expired"
+        assert auto_caption({"enabled": False, "expires_at": 0}, now) == "OFF"
+
+        assert notif_mgr.notices == [], f"Unexpected earlier notices: {notif_mgr.notices}"
+        hud_client.set_auto_approve(True, 2)
+        await asyncio.sleep(0.2)
+        assert policy_mgr.policy["enabled"] is True and state_machine.expiry_task is not None
+        deadline = time.time() + 4
+        while policy_mgr.policy["enabled"] and time.time() < deadline:
+            await asyncio.sleep(0.05)
+        assert policy_mgr.policy["enabled"] is False, "Daemon timer did not flip enabled within 4s"
+        await asyncio.sleep(0.3)
+        with open(config.POLICY_PATH, "r", encoding="utf-8") as pf:
+            assert json.load(pf)["enabled"] is False, "policy.json still says enabled after expiry"
+        assert [n["title"] for n in notif_mgr.notices] == ["Auto-approve expired"], notif_mgr.notices
+        assert notif_mgr.notices[0]["body"] == "Agents will ask for permission again. Re-enable it in Mission Control (Super+A)."
+        assert state_machine.expiry_task is None
+
+        # Indefinite policy schedules no expiry task and posts nothing
+        hud_client.set_auto_approve(True, 0)
+        await asyncio.sleep(1.0)
+        assert policy_mgr.policy["enabled"] is True and policy_mgr.policy["expires_at"] == 0
+        assert state_machine.expiry_task is None, "Indefinite policy must not schedule an expiry task"
+        assert len(notif_mgr.notices) == 1, notif_mgr.notices
+        hud_client.set_auto_approve(False)
+        await asyncio.sleep(0.2)
+        assert policy_mgr.policy["enabled"] is False
+        print(f"[10e] Auto-approve expiry timer (flag flipped on disk, one notification) + HUD auto_state: {PASS}")
 
         # 11. Test Scenario H: Liveness Reconciliation
         dead_session = RegisteredSession(

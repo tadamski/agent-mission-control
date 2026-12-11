@@ -22,6 +22,8 @@ class StateMachine:
         self.agents_cache = agents_cache
         self.debounce_tasks: Dict[str, asyncio.Task] = {}  # item_key -> asyncio.Task
         self.idle_tasks: Dict[str, asyncio.Task] = {}      # session_id -> asyncio.Task
+        self.expiry_task: Optional[asyncio.Task] = None    # at most one auto-approve expiry timer
+        self.policy_mgr.on_auto_changed = self.reschedule_policy_expiry
 
     def _get_agent_capability(self, agent_kind: str, cap_name: str, default: Any = False) -> Any:
         cfg = self.agents_cache.get(agent_kind, {})
@@ -199,6 +201,45 @@ class StateMachine:
             pass
         finally:
             self.debounce_tasks.pop(task_key, None)
+
+    def reschedule_policy_expiry(self):
+        """Cancel any pending expiry timer; schedule one iff the policy is enabled with expires_at > 0."""
+        if self.expiry_task:
+            self.expiry_task.cancel()
+            self.expiry_task = None
+        pol = self.policy_mgr.policy
+        exp = pol.get("expires_at", 0)
+        if not (pol.get("enabled") and exp > 0):
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self.expiry_task = loop.create_task(self._policy_expiry(exp))
+
+    async def _policy_expiry(self, exp: float):
+        try:
+            # Sleep in bounded chunks against the wall clock (monotonic time stalls during suspend).
+            while time.time() < exp:
+                await asyncio.sleep(max(0.0, min(exp - time.time(), 30.0)))
+            pol = self.policy_mgr.policy
+            if pol.get("expires_at") != exp:
+                return
+            # is_active() may already have flipped `enabled` lazily; notify regardless.
+            pol["enabled"] = False
+            self.policy_mgr.save_to_disk()
+            self._refresh_ui()
+            self.notif_mgr.post_notice(
+                "auto-approve-expired",
+                "Auto-approve expired",
+                "Agents will ask for permission again. Re-enable it in Mission Control (Super+A)."
+            )
+            audio.play_complete(self.policy_mgr)  # honours sound_enabled
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if self.expiry_task is asyncio.current_task():
+                self.expiry_task = None
 
     async def _idle_timer(self, session_id: str):
         try:

@@ -5,6 +5,7 @@ Monitors registry.json and policy.json using GLib/Gio directory monitoring (WATC
 Sends control datagrams to hub.sock so the daemon remains the sole policy writer.
 """
 import os
+import math
 import json
 import time
 import socket
@@ -20,6 +21,23 @@ HUB_RUNTIME_DIR = os.environ.get("AGENT_HUB_DIR") or os.path.join(XDG_RUNTIME_DI
 REGISTRY_PATH = os.path.join(HUB_RUNTIME_DIR, "registry.json")
 POLICY_PATH = os.path.join(HUB_RUNTIME_DIR, "policy.json")
 SOCKET_PATH = os.path.join(HUB_RUNTIME_DIR, "hub.sock")
+
+def auto_state(policy: dict, now: float) -> tuple:
+    """Pure: (active, seconds_left) as the hook would judge it. seconds_left: -1 = indefinite, 0 = inactive."""
+    exp = float(policy.get("expires_at", 0) or 0)
+    if not policy.get("enabled", False) or (exp != 0 and now >= exp):
+        return (False, 0)
+    return (True, -1) if exp == 0 else (True, math.ceil(exp - now))
+
+def auto_caption(policy: dict, now: float) -> str:
+    """Pure: 'ON · 12 min left' | 'ON · 20 s left' | 'ON · indefinite' | 'OFF · expired' | 'OFF'."""
+    active, left = auto_state(policy, now)
+    if active:
+        if left < 0:
+            return "ON · indefinite"
+        return f"ON · {left} s left" if left < 60 else f"ON · {(left + 59) // 60} min left"
+    exp = float(policy.get("expires_at", 0) or 0)
+    return "OFF · expired" if exp != 0 and now >= exp else "OFF"
 
 class HudStateClient:
     def __init__(self, on_change: Optional[Callable[[], None]] = None):

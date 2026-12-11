@@ -7,11 +7,13 @@ Writes atomically to policy.json with mode 0600.
 import os
 import time
 import json
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Callable
 from hub import config
 
 class PolicyManager:
     def __init__(self):
+        # Called after every set_auto_approve(); the StateMachine uses it to (re)schedule the expiry timer.
+        self.on_auto_changed: Optional[Callable[[], None]] = None
         self.policy: Dict = {
             "enabled": False,
             "mode": "guarded",
@@ -34,6 +36,8 @@ class PolicyManager:
         else:
             self.policy["expires_at"] = 0
         self.save_to_disk()
+        if self.on_auto_changed:
+            self.on_auto_changed()
 
     def set_sound_enabled(self, enabled: bool):
         self.policy["sound_enabled"] = enabled
