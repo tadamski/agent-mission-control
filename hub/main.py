@@ -111,6 +111,9 @@ class HubDaemon:
             self.registry.save_to_disk()
         self.state_machine.reschedule_policy_expiry()  # already-expired policy fires (and notifies) immediately
         self.transport = await start_socket_server(self.state_machine)
+        for s in list(self.registry.sessions.values()):  # sessions that are already idle never emit another event
+            if s.status != "WORKING":
+                self.calibrator.request(s)
         self.state_machine._refresh_ui()
 
         liveness_task = asyncio.create_task(self.liveness_loop())
