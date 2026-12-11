@@ -250,7 +250,6 @@ async def test_suite():
     from ctl.agent_launch_impl import launch_session
     spawned_win_id = launch_session(name="smoke-jump-target", agent="sleep", cwd="/tmp", command="sleep 6")
     assert spawned_win_id > 0, f"Expected valid win_id, got {spawned_win_id}"
-    await asyncio.sleep(0.3)
 
     # Verify window hygiene state via xprop
     xprop_out = subprocess.check_output(["xprop", "-id", str(spawned_win_id), "_NET_WM_STATE"]).decode("utf-8")

@@ -7,6 +7,27 @@ import json
 import socket
 import subprocess
 
+def _apply_window_hygiene(win_id: int, timeout: float = 3.0) -> bool:
+    """Apply skip_taskbar/skip_pager and verify via _NET_WM_STATE, retrying until mapped."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            subprocess.run(
+                ["wmctrl", "-i", "-r", str(win_id), "-b", "add,skip_taskbar,skip_pager"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2,
+            )
+            state = subprocess.run(
+                ["xprop", "-id", str(win_id), "_NET_WM_STATE"],
+                capture_output=True, text=True, timeout=2,
+            ).stdout
+            if "_NET_WM_STATE_SKIP_TASKBAR" in state and "_NET_WM_STATE_SKIP_PAGER" in state:
+                return True
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+
 def launch_session(name: str = None, agent: str = "bob", cwd: str = None, command: str = None) -> int:
     # Default directory is always user home (/home/tomek) unless explicitly overridden
     default_home = os.path.expanduser("~")
@@ -57,11 +78,10 @@ def launch_session(name: str = None, agent: str = "bob", cwd: str = None, comman
     if win_id:
         print(f"[Launcher] Window created with ID: {win_id} (0x{win_id:08x})")
         # Apply window hygiene: hide from taskbar and pager
-        try:
-            subprocess.run(["wmctrl", "-i", "-r", str(win_id), "-b", "add,skip_taskbar,skip_pager"], check=True)
+        if _apply_window_hygiene(win_id):
             print(f"[Launcher] Window hygiene applied: skip_taskbar, skip_pager ✓")
-        except Exception as e:
-            print(f"[Launcher] Warning: Could not apply wmctrl state: {e}")
+        else:
+            print(f"[Launcher] Warning: window hygiene could not be verified for window {win_id}")
     else:
         print(f"[Launcher] Warning: Window title search timed out. Window will be matched by PID.")
 
