@@ -294,6 +294,15 @@ async def test_suite():
         assert policy_mgr.policy.get("enabled") is False
         print(f"[10] HUD Control Datagram -> Single Writer Policy update: {PASS}")
 
+        # 10b. Invariant 2: Persisted State Files Mode 0600
+        assert os.path.exists(config.POLICY_PATH), f"Policy file not found: {config.POLICY_PATH}"
+        assert os.path.exists(config.REGISTRY_PATH), f"Registry file not found: {config.REGISTRY_PATH}"
+        pol_stat = os.stat(config.POLICY_PATH)
+        reg_stat = os.stat(config.REGISTRY_PATH)
+        assert (pol_stat.st_mode & 0o777) == 0o600, f"Policy mode is {oct(pol_stat.st_mode)}"
+        assert (reg_stat.st_mode & 0o777) == 0o600, f"Registry mode is {oct(reg_stat.st_mode)}"
+        print(f"[10b] Persisted State Files Mode 0600 (policy.json, registry.json): {PASS}")
+
         # 11. Test Scenario H: Liveness Reconciliation
         dead_session = RegisteredSession(
             id="dead-smoke-99",
