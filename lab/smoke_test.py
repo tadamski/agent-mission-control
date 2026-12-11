@@ -303,6 +303,66 @@ async def test_suite():
         assert (reg_stat.st_mode & 0o777) == 0o600, f"Registry mode is {oct(reg_stat.st_mode)}"
         print(f"[10b] Persisted State Files Mode 0600 (policy.json, registry.json): {PASS}")
 
+        # 10d. Hook decision trace (hook-trace.log) + persisted auto-approve audit
+        trace_path = os.path.join(config.HUB_RUNTIME_DIR, "hook-trace.log")
+        if os.path.exists(trace_path):
+            os.remove(trace_path)
+        trace_cmd = "echo TRACE_SECRET_CMD_10d"
+        trace_cwd = "/tmp/trace-secret-cwd-10d"
+
+        def trace_event(event, tool, sid):
+            return {
+                "hook_event_name": event,
+                "session_id": sid,
+                "cwd": trace_cwd,
+                "tool_name": tool,
+                "tool_use_id": f"call_{sid}",
+                "tool_input": {"command": trace_cmd},
+            }
+
+        def read_trace():
+            with open(trace_path, "r", encoding="utf-8") as tf:
+                return [json.loads(ln) for ln in tf.read().splitlines()]
+
+        # (a) policy enabled + PermissionRequest -> allow JSON, auto=true, reason=allowed
+        policy_mgr.set_auto_approve(True, duration_seconds=1800)
+        rc, out, err = run_shim("bob", trace_event("PermissionRequest", "execute_command", "bob-trace-a"))
+        assert rc == 0, f"Shim failed rc={rc}, err={err}"
+        assert '"behavior":"allow"' in out, f"Expected allow JSON, got {out!r}"
+        await asyncio.sleep(0.2)  # let the auto_approved datagram reach the in-process daemon
+
+        # (b) policy disabled -> no stdout, reason=policy_disabled
+        policy_mgr.set_auto_approve(False)
+        rc, out, err = run_shim("bob", trace_event("PermissionRequest", "execute_command", "bob-trace-b"))
+        assert rc == 0 and out == "", f"Expected empty stdout, got rc={rc} out={out!r}"
+
+        # (c) PreToolUse -> reason=not_permission_event
+        rc, out, err = run_shim("bob", trace_event("PreToolUse", "read_file", "bob-trace-c"))
+        assert rc == 0 and out == "", f"Expected empty stdout, got rc={rc} out={out!r}"
+
+        lines = read_trace()
+        assert len(lines) == 3, f"Expected 3 trace lines, got {len(lines)}"
+        (ta, tb, tc) = lines
+        for rec in lines:
+            assert set(rec) == {"ts", "agent", "event", "norm", "tool", "session", "auto", "reason", "ms"}, rec
+            assert rec["agent"] == "bob" and isinstance(rec["ms"], int)
+        assert (ta["auto"], ta["reason"], ta["event"], ta["tool"], ta["session"]) == \
+            (True, "allowed", "PermissionRequest", "execute_command", "bob-trace-a"), ta
+        assert (tb["auto"], tb["reason"]) == (False, "policy_disabled"), tb
+        assert (tc["auto"], tc["reason"], tc["norm"]) == (False, "not_permission_event", "tool_start"), tc
+
+        assert (os.stat(trace_path).st_mode & 0o777) == 0o600, f"Trace mode is {oct(os.stat(trace_path).st_mode)}"
+        with open(trace_path, "r", encoding="utf-8") as tf:
+            trace_text = tf.read()
+        for forbidden in ("tool_input", trace_cmd, trace_cwd):
+            assert forbidden not in trace_text, f"Trace leaked {forbidden!r}"
+
+        # Audit entry persisted in policy.json after the auto_approved event reached the daemon
+        with open(config.POLICY_PATH, "r", encoding="utf-8") as pf:
+            disk_audit = json.load(pf).get("audit_log", [])
+        assert any(e.get("session_id") == "bob-trace-a" for e in disk_audit), f"Audit not persisted: {disk_audit}"
+        print(f"[10d] Hook Decision Trace (0600, no sensitive data) + persisted audit: {PASS}")
+
         # 11. Test Scenario H: Liveness Reconciliation
         dead_session = RegisteredSession(
             id="dead-smoke-99",

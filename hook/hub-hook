@@ -54,7 +54,28 @@ def resolve_scope_and_tab(ppid):
             pass
     return scope, tab_uuid
 
+TRACE_MAX_BYTES = 256 * 1024
+
+def write_trace(hub_dir, record):
+    """Append one privacy-safe JSON line to hook-trace.log. Never raises."""
+    try:
+        path = os.path.join(hub_dir, "hook-trace.log")
+        try:
+            if os.stat(path).st_size > TRACE_MAX_BYTES:
+                os.replace(path, path + ".1")
+        except OSError:
+            pass
+        line = json.dumps(record, separators=(",", ":")) + "\n"
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, line.encode("utf-8"))
+        finally:
+            os.close(fd)
+    except Exception:
+        pass
+
 def main():
+    t_start = time.time()
     agent_kind = "generic"
     for i in range(1, len(sys.argv)):
         if sys.argv[i] == "--agent" and i + 1 < len(sys.argv):
@@ -152,14 +173,21 @@ def main():
     x11_win_id = int(x11_win) if x11_win and x11_win.isdigit() else None
 
     auto_approved = False
+    reason = "not_permission_event"
     # Auto-approve evaluation on PermissionRequest
     if normalized_type in ("needs_permission", "needs_answer"):
         disallowed = agent_cfg.get("auto_approve", {}).get("disallowed_tools", [])
-        if tool_name not in disallowed and os.path.exists(policy_file):
+        if tool_name in disallowed:
+            reason = "tool_disallowed"
+        elif not os.path.exists(policy_file):
+            reason = "no_policy_file"
+        else:
             try:
                 with open(policy_file, "r") as pf:
                     pol = json.load(pf)
-                if pol.get("enabled", False):
+                if not pol.get("enabled", False):
+                    reason = "policy_disabled"
+                else:
                     expires_at = pol.get("expires_at", 0)
                     if expires_at == 0 or time.time() < expires_at:
                         template = agent_cfg.get("auto_approve", {}).get("template")
@@ -167,8 +195,27 @@ def main():
                             sys.stdout.write(template)
                             sys.stdout.flush()
                             auto_approved = True
+                            reason = "allowed"
+                        else:
+                            reason = "no_template"
+                    else:
+                        reason = "policy_expired"
             except Exception:
-                pass
+                if not auto_approved:
+                    reason = "policy_error"
+
+    # Decision trace (no tool_input, commands, paths, prompts or cwd)
+    write_trace(hub_dir, {
+        "ts": t_start,
+        "agent": agent_kind,
+        "event": native_event,
+        "norm": normalized_type,
+        "tool": tool_name,
+        "session": session_id,
+        "auto": auto_approved,
+        "reason": reason,
+        "ms": int((time.time() - t_start) * 1000),
+    })
 
     # Build Normalized Datagram (Schema v2)
     normalized_event = {

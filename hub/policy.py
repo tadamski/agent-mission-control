@@ -69,6 +69,7 @@ class PolicyManager:
         log.append(entry)
         if len(log) > 100:
             log.pop(0)
+        self.save_to_disk()
 
     def get_audit_log(self) -> List[Dict]:
         return list(self.policy.get("audit_log", []))

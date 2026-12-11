@@ -4,6 +4,7 @@
 
 Commands:
   status                   Show Hub status and summary
+  trace [-n N]             Show last N hook decisions (read-only, default 40)
   list                     List all registered sessions and wait queues
   auto on|off [--for 30m]  Toggle auto-approve mode
   doctor                   Scan active processes and report unmonitored sessions
@@ -127,6 +128,48 @@ def cmd_sound(args):
         save_policy(pol)
         print("Sound alerts disabled (MUTED 🔇).")
 
+def cmd_trace(args):
+    path = os.path.join(HUB_RUNTIME_DIR, "hook-trace.log")
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        print(f"No hook trace found at {path}")
+        return
+
+    rows = []
+    tail = lines[-args.n:] if args.n > 0 else []
+    for line in tail:
+        try:
+            r = json.loads(line)
+        except Exception:
+            continue
+        if isinstance(r, dict):
+            rows.append(r)
+    if not rows:
+        print("Hook trace is empty.")
+        return
+
+    now = time.time()
+    print(f"{'AGE':>7}  {'EVENT':<19} {'TOOL':<24} {'AUTO':<5} {'REASON':<20} {'MS':>4}  SESSION")
+    counts = {}
+    for r in rows:
+        try:
+            age = max(0, int(now - float(r.get("ts", 0))))
+        except (TypeError, ValueError):
+            age = 0
+        age_s = f"{age}s" if age < 120 else (f"{age // 60}m" if age < 7200 else f"{age // 3600}h")
+        reason = str(r.get("reason"))
+        counts[reason] = counts.get(reason, 0) + 1
+        print(f"{age_s:>7}  {str(r.get('event') or '-')[:19]:<19} {str(r.get('tool') or '-')[:24]:<24} "
+              f"{'yes' if r.get('auto') else 'no':<5} {reason[:20]:<20} {str(r.get('ms', '-')):>4}  "
+              f"{str(r.get('session') or '-')[:12]}")
+
+    print()
+    print(f"Reason summary ({len(rows)} lines):")
+    for reason, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
+        print(f"  {reason:<22} {n}")
+
 def cmd_doctor(args):
     print("=== Agent Attention Hub Doctor ===")
     from hub.liveness import reconcile_liveness
@@ -216,6 +259,9 @@ def main():
     sub.add_parser("list", help="List registered sessions")
     sub.add_parser("doctor", help="Run diagnostic health check")
 
+    p_trace = sub.add_parser("trace", help="Show recent hook decisions (read-only)")
+    p_trace.add_argument("-n", type=int, default=40, help="Number of lines to show (default: 40)")
+
     p_auto = sub.add_parser("auto", help="Toggle auto-approve")
     p_auto.add_argument("action", choices=["on", "off"], help="Enable or disable auto-approve")
     p_auto.add_argument("--for", dest="duration", default="30m", help="Duration (e.g. 30m, 1h)")
@@ -245,6 +291,8 @@ def main():
         cmd_auto(args)
     elif args.command == "doctor":
         cmd_doctor(args)
+    elif args.command == "trace":
+        cmd_trace(args)
     elif args.command == "sound":
         cmd_sound(args)
     elif args.command == "mark":
