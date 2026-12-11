@@ -18,6 +18,12 @@ import json
 import socket
 import asyncio
 import subprocess
+import shutil
+import tempfile
+
+# Isolate from the live hub: must be set before any hub/hud import (config reads it at import time).
+_SMOKE_HUB_DIR = tempfile.mkdtemp(prefix="agent-hub-smoke-")
+os.environ["AGENT_HUB_DIR"] = _SMOKE_HUB_DIR
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
@@ -55,261 +61,271 @@ async def test_suite():
     print("      AGENT ATTENTION HUB — END-TO-END SMOKE TEST SUITE       ")
     print("=" * 70)
 
-    # 1. Clean runtime directory
-    os.makedirs(config.HUB_RUNTIME_DIR, exist_ok=True)
-    for f in (config.REGISTRY_PATH, config.POLICY_PATH, config.SOCKET_PATH):
-        if os.path.exists(f):
-            try: os.remove(f)
-            except OSError: pass
+    transport = None
+    spawned_win_id = None
+    try:
+        # 1. Clean runtime directory
+        os.makedirs(config.HUB_RUNTIME_DIR, exist_ok=True)
+        for f in (config.REGISTRY_PATH, config.POLICY_PATH, config.SOCKET_PATH):
+            if os.path.exists(f):
+                try: os.remove(f)
+                except OSError: pass
 
-    # Mock sinks for deterministic smoke test
-    class MockNotif:
-        def __init__(self):
-            self.posted = []
-            self.withdrawn = []
-        def post_wait_notification(self, session_id, title, body, wait_type, ptyxis_tab=None):
-            self.posted.append({"session_id": session_id, "title": title, "body": body, "type": wait_type})
-        def withdraw_notification(self, session_id):
-            self.withdrawn.append(session_id)
+        # Mock sinks for deterministic smoke test
+        class MockNotif:
+            def __init__(self):
+                self.posted = []
+                self.withdrawn = []
+            def post_wait_notification(self, session_id, title, body, wait_type, ptyxis_tab=None):
+                self.posted.append({"session_id": session_id, "title": title, "body": body, "type": wait_type})
+            def withdraw_notification(self, session_id):
+                self.withdrawn.append(session_id)
 
-    class MockTray:
-        def __init__(self):
-            self.status = "IDLE"
-            self.count = 0
-        def update_badge(self, sessions, auto_active=False, time_remaining=0, sound_enabled=True):
-            waiting = [s for s in sessions.values() if s.status == "WAITING" or s.total_waits_count() > 0]
-            self.count = len(waiting)
-            self.status = "WAITING" if self.count > 0 else "IDLE"
+        class MockTray:
+            def __init__(self):
+                self.status = "IDLE"
+                self.count = 0
+            def update_badge(self, sessions, auto_active=False, time_remaining=0, sound_enabled=True):
+                waiting = [s for s in sessions.values() if s.status == "WAITING" or s.total_waits_count() > 0]
+                self.count = len(waiting)
+                self.status = "WAITING" if self.count > 0 else "IDLE"
 
-    registry = SessionRegistry()
-    policy_mgr = PolicyManager()
-    notif_mgr = MockNotif()
-    tray_mgr = MockTray()
+        registry = SessionRegistry()
+        policy_mgr = PolicyManager()
+        notif_mgr = MockNotif()
+        tray_mgr = MockTray()
 
-    from hub import toml_cache
-    agents_cache = toml_cache.compile_agents_cache()
+        from hub import toml_cache
+        agents_cache = toml_cache.compile_agents_cache()
 
-    state_machine = StateMachine(
-        registry=registry,
-        policy_mgr=policy_mgr,
-        notif_mgr=notif_mgr,
-        tray_mgr=tray_mgr,
-        agents_cache=agents_cache
-    )
+        state_machine = StateMachine(
+            registry=registry,
+            policy_mgr=policy_mgr,
+            notif_mgr=notif_mgr,
+            tray_mgr=tray_mgr,
+            agents_cache=agents_cache
+        )
 
-    from hub.socket_server import start_socket_server
-    transport = await start_socket_server(state_machine)
-    print(f"\n[1] Hub Daemon Socket Initialized (0600): {PASS}")
-    sock_stat = os.stat(config.SOCKET_PATH)
-    assert (sock_stat.st_mode & 0o777) == 0o600, f"Socket mode is {oct(sock_stat.st_mode)}"
+        from hub.socket_server import start_socket_server
+        transport = await start_socket_server(state_machine)
+        print(f"\n[1] Hub Daemon Socket Initialized (0600): {PASS}")
+        sock_stat = os.stat(config.SOCKET_PATH)
+        assert (sock_stat.st_mode & 0o777) == 0o600, f"Socket mode is {oct(sock_stat.st_mode)}"
 
-    # 2. Test HUD State Client & File Monitor
-    hud_updates = []
-    hud_client = HudStateClient(on_change=lambda: hud_updates.append(time.time()))
-    print(f"[2] HUD State Client initialized: {PASS}")
+        # 2. Test HUD State Client & File Monitor
+        hud_updates = []
+        hud_client = HudStateClient(on_change=lambda: hud_updates.append(time.time()))
+        print(f"[2] HUD State Client initialized: {PASS}")
 
-    # 3. Test Scenario A: Bob Permission Request (needs_permission)
-    test_pid = os.getpid()
-    bob_perm_event = {
-        "hook_event_name": "PermissionRequest",
-        "session_id": "bob-smoke-1",
-        "cwd": "/home/tomek/workspace/project-alpha",
-        "tool_name": "execute_command",
-        "tool_use_id": "call_12345",
-        "tool_input": {
-            "command": "git push origin main"
+        # 3. Test Scenario A: Bob Permission Request (needs_permission)
+        test_pid = os.getpid()
+        bob_perm_event = {
+            "hook_event_name": "PermissionRequest",
+            "session_id": "bob-smoke-1",
+            "cwd": "/home/tomek/workspace/project-alpha",
+            "tool_name": "execute_command",
+            "tool_use_id": "call_12345",
+            "tool_input": {
+                "command": "git push origin main"
+            }
         }
-    }
 
-    rc, out, err = run_shim("bob", bob_perm_event, env_extra={"KITTY_WINDOW_ID": "42"})
-    assert rc == 0, f"Shim failed with rc={rc}, err={err}"
-    await asyncio.sleep(0.1) # Let socket receive datagram
+        rc, out, err = run_shim("bob", bob_perm_event, env_extra={"KITTY_WINDOW_ID": "42"})
+        assert rc == 0, f"Shim failed with rc={rc}, err={err}"
+        await asyncio.sleep(0.1) # Let socket receive datagram
 
-    sess = registry.sessions.get("bob-smoke-1")
-    assert sess is not None, "Session bob-smoke-1 not registered"
-    assert sess.status == "WAITING", f"Expected WAITING, got {sess.status}"
-    assert sess.kitty_window_id == 42, f"Expected kitty_window_id=42, got {sess.kitty_window_id}"
-    assert sess.total_waits_count() == 1, f"Expected 1 wait item, got {sess.total_waits_count()}"
-    print(f"[3] Hook Shim -> PermissionRequest ingested (WAITING): {PASS}")
+        sess = registry.sessions.get("bob-smoke-1")
+        assert sess is not None, "Session bob-smoke-1 not registered"
+        assert sess.status == "WAITING", f"Expected WAITING, got {sess.status}"
+        assert sess.kitty_window_id == 42, f"Expected kitty_window_id=42, got {sess.kitty_window_id}"
+        assert sess.total_waits_count() == 1, f"Expected 1 wait item, got {sess.total_waits_count()}"
+        print(f"[3] Hook Shim -> PermissionRequest ingested (WAITING): {PASS}")
 
-    # Wait for debounce timer (config.DEBOUNCE_DELAY_SECONDS = 0.5s)
-    await asyncio.sleep(0.6)
-    assert len(notif_mgr.posted) == 1, f"Expected 1 notification posted, got {len(notif_mgr.posted)}"
-    assert "git push origin main" in notif_mgr.posted[0]["body"]
-    print(f"[4] Debounce & Correlated Notification Dispatch: {PASS}")
+        # Wait for debounce timer (config.DEBOUNCE_DELAY_SECONDS = 0.5s)
+        await asyncio.sleep(0.6)
+        assert len(notif_mgr.posted) == 1, f"Expected 1 notification posted, got {len(notif_mgr.posted)}"
+        assert "git push origin main" in notif_mgr.posted[0]["body"]
+        print(f"[4] Debounce & Correlated Notification Dispatch: {PASS}")
 
-    # 4. Test Scenario B: Bob Ask Followup Question (needs_answer)
-    bob_q_event = {
-        "hook_event_name": "PreToolUse",
-        "session_id": "bob-smoke-2",
-        "cwd": "/home/tomek/workspace/project-beta",
-        "tool_name": "ask_followup_question",
-        "tool_use_id": "call_q_999",
-        "tool_input": {
-            "question": "Which deployment target do you want to use?",
-            "suggestion_a": "Kubernetes staging",
-            "suggestion_b": "OpenShift production"
+        # 4. Test Scenario B: Bob Ask Followup Question (needs_answer)
+        bob_q_event = {
+            "hook_event_name": "PreToolUse",
+            "session_id": "bob-smoke-2",
+            "cwd": "/home/tomek/workspace/project-beta",
+            "tool_name": "ask_followup_question",
+            "tool_use_id": "call_q_999",
+            "tool_input": {
+                "question": "Which deployment target do you want to use?",
+                "suggestion_a": "Kubernetes staging",
+                "suggestion_b": "OpenShift production"
+            }
         }
-    }
-    rc, out, err = run_shim("bob", bob_q_event)
-    assert rc == 0
-    await asyncio.sleep(0.1)
+        rc, out, err = run_shim("bob", bob_q_event)
+        assert rc == 0
+        await asyncio.sleep(0.1)
 
-    sess2 = registry.sessions.get("bob-smoke-2")
-    assert sess2 is not None
-    assert sess2.status == "WAITING"
-    wait_item = sess2.get_oldest_wait()
-    assert wait_item["wait_type"] == "answer"
-    assert "deployment target" in wait_item["summary"]
-    print(f"[5] Question Special Rule -> needs_answer with summary extraction: {PASS}")
+        sess2 = registry.sessions.get("bob-smoke-2")
+        assert sess2 is not None
+        assert sess2.status == "WAITING"
+        wait_item = sess2.get_oldest_wait()
+        assert wait_item["wait_type"] == "answer"
+        assert "deployment target" in wait_item["summary"]
+        print(f"[5] Question Special Rule -> needs_answer with summary extraction: {PASS}")
 
-    # 5. Test Scenario C: Resolution of Wait (wait_resolved)
-    bob_res_event = {
-        "hook_event_name": "PermissionResolved",
-        "session_id": "bob-smoke-1",
-        "tool_name": "execute_command",
-        "tool_use_id": "call_12345",
-        "decision": "approved"
-    }
-    rc, out, err = run_shim("bob", bob_res_event)
-    assert rc == 0
-    await asyncio.sleep(0.1)
-
-    sess = registry.sessions.get("bob-smoke-1")
-    assert sess.total_waits_count() == 0, f"Expected 0 waits after resolution, got {sess.total_waits_count()}"
-    assert sess.status == "WORKING", f"Expected WORKING, got {sess.status}"
-    assert "bob-smoke-1" in notif_mgr.withdrawn, "Notification was not withdrawn"
-    print(f"[6] Correlated Resolution -> FIFO wait pop & notification withdrawal: {PASS}")
-
-    # 6. Test Scenario D: Turn Complete (turn_done)
-    bob_stop_event = {
-        "hook_event_name": "Stop",
-        "session_id": "bob-smoke-1",
-        "cwd": "/home/tomek/workspace/project-alpha"
-    }
-    rc, out, err = run_shim("bob", bob_stop_event)
-    assert rc == 0
-    await asyncio.sleep(0.1)
-
-    sess = registry.sessions.get("bob-smoke-1")
-    assert sess.status == "TURN_DONE", f"Expected TURN_DONE, got {sess.status}"
-    print(f"[7] Stop Event -> TURN_DONE state & completion signal: {PASS}")
-
-    # 7. Test Scenario E: Auto-Approve Policy & Fast-Path Template Injection
-    policy_mgr.set_auto_approve(True, duration_seconds=1800)
-    policy_mgr.save_to_disk()
-    assert os.path.exists(config.POLICY_PATH)
-
-    bob_auto_event = {
-        "hook_event_name": "PermissionRequest",
-        "session_id": "bob-smoke-3",
-        "cwd": "/home/tomek/workspace/project-gamma",
-        "tool_name": "execute_command",
-        "tool_use_id": "call_auto_777",
-        "tool_input": {
-            "command": "npm test"
+        # 5. Test Scenario C: Resolution of Wait (wait_resolved)
+        bob_res_event = {
+            "hook_event_name": "PermissionResolved",
+            "session_id": "bob-smoke-1",
+            "tool_name": "execute_command",
+            "tool_use_id": "call_12345",
+            "decision": "approved"
         }
-    }
-    rc, out, err = run_shim("bob", bob_auto_event)
-    assert rc == 0
-    assert '"behavior":"allow"' in out or '"behavior": "allow"' in out, f"Expected allow template in stdout for Bob, got {out}"
-    await asyncio.sleep(0.1)
+        rc, out, err = run_shim("bob", bob_res_event)
+        assert rc == 0
+        await asyncio.sleep(0.1)
 
-    audit_log = policy_mgr.get_audit_log()
-    assert len(audit_log) > 0, "Audit log did not record auto-approval"
-    assert audit_log[-1]["session_id"] == "bob-smoke-3"
-    print(f"[8] Auto-Approve Engine -> Synchronous stdout injection & audit logging: {PASS}")
+        sess = registry.sessions.get("bob-smoke-1")
+        assert sess.total_waits_count() == 0, f"Expected 0 waits after resolution, got {sess.total_waits_count()}"
+        assert sess.status == "WORKING", f"Expected WORKING, got {sess.status}"
+        assert "bob-smoke-1" in notif_mgr.withdrawn, "Notification was not withdrawn"
+        print(f"[6] Correlated Resolution -> FIFO wait pop & notification withdrawal: {PASS}")
 
-    # 8. Test Scenario E2: Claude Code Events & Auto-Approval
-    claude_auto_event = {
-        "event": "PermissionRequest",
-        "session_id": "claude-smoke-1",
-        "cwd": "/home/tomek/workspace/project-delta",
-        "tool": "Bash",
-        "tool_use_id": "call_claude_111",
-        "tool_input": {
-            "command": "cargo build"
+        # 6. Test Scenario D: Turn Complete (turn_done)
+        bob_stop_event = {
+            "hook_event_name": "Stop",
+            "session_id": "bob-smoke-1",
+            "cwd": "/home/tomek/workspace/project-alpha"
         }
-    }
-    rc, out, err = run_shim("claude", claude_auto_event, env_extra={"CLAUDE_PID": "8888"})
-    assert rc == 0
-    assert '"behavior":"allow"' in out or '"behavior": "allow"' in out, f"Expected allow template for Claude, got {out}"
-    await asyncio.sleep(0.1)
+        rc, out, err = run_shim("bob", bob_stop_event)
+        assert rc == 0
+        await asyncio.sleep(0.1)
 
-    sess_claude = registry.sessions.get("claude-smoke-1")
-    assert sess_claude is not None
-    assert sess_claude.pid == 8888
-    print(f"[8b] Claude Code Shim -> CLAUDE_PID extraction & approved template: {PASS}")
+        sess = registry.sessions.get("bob-smoke-1")
+        assert sess.status == "TURN_DONE", f"Expected TURN_DONE, got {sess.status}"
+        print(f"[7] Stop Event -> TURN_DONE state & completion signal: {PASS}")
 
-    # 9. Test Scenario F: Pluggable Terminal Backends (X11 Exact Jump & Hygiene)
-    x11_drv = get_backend("x11")
-    assert x11_drv.name == "x11"
-    assert x11_drv.exact_tab is True
-    assert x11_drv.requires_activation_context is False
+        # 7. Test Scenario E: Auto-Approve Policy & Fast-Path Template Injection
+        policy_mgr.set_auto_approve(True, duration_seconds=1800)
+        policy_mgr.save_to_disk()
+        assert os.path.exists(config.POLICY_PATH)
 
-    from ctl.agent_launch_impl import launch_session
-    spawned_win_id = launch_session(name="smoke-jump-target", agent="sleep", cwd="/tmp", command="sleep 6")
-    assert spawned_win_id > 0, f"Expected valid win_id, got {spawned_win_id}"
+        bob_auto_event = {
+            "hook_event_name": "PermissionRequest",
+            "session_id": "bob-smoke-3",
+            "cwd": "/home/tomek/workspace/project-gamma",
+            "tool_name": "execute_command",
+            "tool_use_id": "call_auto_777",
+            "tool_input": {
+                "command": "npm test"
+            }
+        }
+        rc, out, err = run_shim("bob", bob_auto_event)
+        assert rc == 0
+        assert '"behavior":"allow"' in out or '"behavior": "allow"' in out, f"Expected allow template in stdout for Bob, got {out}"
+        await asyncio.sleep(0.1)
 
-    # Verify window hygiene state via xprop
-    xprop_out = subprocess.check_output(["xprop", "-id", str(spawned_win_id), "_NET_WM_STATE"]).decode("utf-8")
-    assert "SKIP_TASKBAR" in xprop_out, "Window hygiene failed: SKIP_TASKBAR not set"
-    assert "SKIP_PAGER" in xprop_out, "Window hygiene failed: SKIP_PAGER not set"
-    print(f"[9] Dedicated X11 Window Launcher -> Window hygiene (skip_taskbar/pager): {PASS}")
+        audit_log = policy_mgr.get_audit_log()
+        assert len(audit_log) > 0, "Audit log did not record auto-approval"
+        assert audit_log[-1]["session_id"] == "bob-smoke-3"
+        print(f"[8] Auto-Approve Engine -> Synchronous stdout injection & audit logging: {PASS}")
 
-    # Test exact jump via jump_to_session
-    smoke_x11_sess = RegisteredSession(
-        id="smoke-jump-target",
-        pid=os.getpid(),
-        kind="agent",
-        agent_kind="bob",
-        group=None,
-        name="smoke-jump-target",
-        cwd="/tmp",
-        tty=None,
-        ptyxis_tab=None,
-        scope=None,
-        x11_win_id=spawned_win_id,
-        status="WAITING"
-    )
-    jump_success = jump_to_session(smoke_x11_sess)
-    assert jump_success is True, "jump_to_session failed for X11 session"
-    await asyncio.sleep(0.3)
-    active_win = subprocess.check_output(["xdotool", "getactivewindow"]).decode("utf-8").strip()
-    assert active_win == str(spawned_win_id), f"Expected active window {spawned_win_id}, got {active_win}"
-    print(f"[9b] X11 Exact Jump -> xdotool windowactivate raised exact window ({spawned_win_id}): {PASS}")
+        # 8. Test Scenario E2: Claude Code Events & Auto-Approval
+        claude_auto_event = {
+            "event": "PermissionRequest",
+            "session_id": "claude-smoke-1",
+            "cwd": "/home/tomek/workspace/project-delta",
+            "tool": "Bash",
+            "tool_use_id": "call_claude_111",
+            "tool_input": {
+                "command": "cargo build"
+            }
+        }
+        rc, out, err = run_shim("claude", claude_auto_event, env_extra={"CLAUDE_PID": "8888"})
+        assert rc == 0
+        assert '"behavior":"allow"' in out or '"behavior": "allow"' in out, f"Expected allow template for Claude, got {out}"
+        await asyncio.sleep(0.1)
 
-    # 10. Test Scenario G: Control Datagrams from HUD / CLI
-    hud_client.set_auto_approve(False)
-    await asyncio.sleep(0.1)
-    assert policy_mgr.policy.get("enabled") is False
-    print(f"[10] HUD Control Datagram -> Single Writer Policy update: {PASS}")
+        sess_claude = registry.sessions.get("claude-smoke-1")
+        assert sess_claude is not None
+        assert sess_claude.pid == 8888
+        print(f"[8b] Claude Code Shim -> CLAUDE_PID extraction & approved template: {PASS}")
 
-    # 11. Test Scenario H: Liveness Reconciliation
-    dead_session = RegisteredSession(
-        id="dead-smoke-99",
-        pid=999999, # Guaranteed non-existent PID
-        kind="agent",
-        agent_kind="bob",
-        group=None,
-        name="dead-proc",
-        cwd="/tmp",
-        tty=None,
-        ptyxis_tab=None,
-        scope=None,
-        status="WORKING"
-    )
-    registry.sessions["dead-smoke-99"] = dead_session
-    from hub.liveness import reconcile_liveness
-    unmon = reconcile_liveness(registry)
-    assert "dead-smoke-99" not in registry.sessions, "Dead session was not pruned by liveness reconciler"
-    print(f"[11] Liveness Reconciler -> Stale process detection & cleanup: {PASS}")
+        # 9. Test Scenario F: Pluggable Terminal Backends (X11 Exact Jump & Hygiene)
+        x11_drv = get_backend("x11")
+        assert x11_drv.name == "x11"
+        assert x11_drv.exact_tab is True
+        assert x11_drv.requires_activation_context is False
 
-    # Cleanup
-    transport.close()
-    print("\n" + "=" * 70)
-    print("           ALL SMOKE TESTS PASSED WITH ZERO FAILURES           ")
-    print("=" * 70)
+        from ctl.agent_launch_impl import launch_session
+        spawned_win_id = launch_session(name="smoke-jump-target", agent="sleep", cwd="/tmp", command="sleep 6")
+        assert spawned_win_id > 0, f"Expected valid win_id, got {spawned_win_id}"
+
+        # Verify window hygiene state via xprop
+        xprop_out = subprocess.check_output(["xprop", "-id", str(spawned_win_id), "_NET_WM_STATE"]).decode("utf-8")
+        assert "SKIP_TASKBAR" in xprop_out, "Window hygiene failed: SKIP_TASKBAR not set"
+        assert "SKIP_PAGER" in xprop_out, "Window hygiene failed: SKIP_PAGER not set"
+        print(f"[9] Dedicated X11 Window Launcher -> Window hygiene (skip_taskbar/pager): {PASS}")
+
+        # Test exact jump via jump_to_session
+        smoke_x11_sess = RegisteredSession(
+            id="smoke-jump-target",
+            pid=os.getpid(),
+            kind="agent",
+            agent_kind="bob",
+            group=None,
+            name="smoke-jump-target",
+            cwd="/tmp",
+            tty=None,
+            ptyxis_tab=None,
+            scope=None,
+            x11_win_id=spawned_win_id,
+            status="WAITING"
+        )
+        jump_success = jump_to_session(smoke_x11_sess)
+        assert jump_success is True, "jump_to_session failed for X11 session"
+        await asyncio.sleep(0.3)
+        active_win = subprocess.check_output(["xdotool", "getactivewindow"]).decode("utf-8").strip()
+        assert active_win == str(spawned_win_id), f"Expected active window {spawned_win_id}, got {active_win}"
+        print(f"[9b] X11 Exact Jump -> xdotool windowactivate raised exact window ({spawned_win_id}): {PASS}")
+
+        # 10. Test Scenario G: Control Datagrams from HUD / CLI
+        hud_client.set_auto_approve(False)
+        await asyncio.sleep(0.1)
+        assert policy_mgr.policy.get("enabled") is False
+        print(f"[10] HUD Control Datagram -> Single Writer Policy update: {PASS}")
+
+        # 11. Test Scenario H: Liveness Reconciliation
+        dead_session = RegisteredSession(
+            id="dead-smoke-99",
+            pid=999999, # Guaranteed non-existent PID
+            kind="agent",
+            agent_kind="bob",
+            group=None,
+            name="dead-proc",
+            cwd="/tmp",
+            tty=None,
+            ptyxis_tab=None,
+            scope=None,
+            status="WORKING"
+        )
+        registry.sessions["dead-smoke-99"] = dead_session
+        from hub.liveness import reconcile_liveness
+        unmon = reconcile_liveness(registry)
+        assert "dead-smoke-99" not in registry.sessions, "Dead session was not pruned by liveness reconciler"
+        print(f"[11] Liveness Reconciler -> Stale process detection & cleanup: {PASS}")
+
+        # Cleanup
+        transport.close()
+        print("\n" + "=" * 70)
+        print("           ALL SMOKE TESTS PASSED WITH ZERO FAILURES           ")
+        print("=" * 70)
+    finally:
+        if transport is not None:
+            transport.close()
+        if spawned_win_id:
+            subprocess.run(["wmctrl", "-i", "-c", str(spawned_win_id)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        shutil.rmtree(_SMOKE_HUB_DIR, ignore_errors=True)
 
 def main():
     asyncio.run(test_suite())

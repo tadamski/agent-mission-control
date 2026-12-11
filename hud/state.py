@@ -16,7 +16,7 @@ gi.require_version("GLib", "2.0")
 from gi.repository import Gio, GLib
 
 XDG_RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-HUB_RUNTIME_DIR = os.path.join(XDG_RUNTIME_DIR, "agent-hub")
+HUB_RUNTIME_DIR = os.environ.get("AGENT_HUB_DIR") or os.path.join(XDG_RUNTIME_DIR, "agent-hub")
 REGISTRY_PATH = os.path.join(HUB_RUNTIME_DIR, "registry.json")
 POLICY_PATH = os.path.join(HUB_RUNTIME_DIR, "policy.json")
 SOCKET_PATH = os.path.join(HUB_RUNTIME_DIR, "hub.sock")

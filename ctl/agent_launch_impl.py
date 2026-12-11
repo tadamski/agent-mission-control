@@ -88,7 +88,7 @@ def launch_session(name: str = None, agent: str = "bob", cwd: str = None, comman
     # Immediately register session with hub daemon so it appears on HUD / Tray instantly
     try:
         runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-        sock_path = os.path.join(runtime_dir, "agent-hub", "hub.sock")
+        sock_path = os.path.join(os.environ.get("AGENT_HUB_DIR") or os.path.join(runtime_dir, "agent-hub"), "hub.sock")
         init_event = {
             "schema_version": 2,
             "ts": time.time(),

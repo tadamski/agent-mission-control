@@ -17,7 +17,7 @@ class KittyBackend(TerminalBackend):
 
     def __init__(self, sock_path: Optional[str] = None):
         runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-        self.sock_path = sock_path or os.path.join(runtime_dir, "agent-hub", "kitty.sock")
+        self.sock_path = sock_path or os.path.join(os.environ.get("AGENT_HUB_DIR") or os.path.join(runtime_dir, "agent-hub"), "kitty.sock")
 
     def locate(self, session: RegisteredSession) -> Any:
         # Prefer exact KITTY_WINDOW_ID reported by hook shim, fallback to pid

@@ -7,7 +7,7 @@ AGENTS_DIR = os.path.join(PROJECT_ROOT, "agents.d")
 HOOK_PATH = os.path.join(PROJECT_ROOT, "hook", "hub-hook")
 
 XDG_RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-HUB_RUNTIME_DIR = os.path.join(XDG_RUNTIME_DIR, "agent-hub")
+HUB_RUNTIME_DIR = os.environ.get("AGENT_HUB_DIR") or os.path.join(XDG_RUNTIME_DIR, "agent-hub")
 
 SOCKET_PATH = os.path.join(HUB_RUNTIME_DIR, "hub.sock")
 REGISTRY_PATH = os.path.join(HUB_RUNTIME_DIR, "registry.json")

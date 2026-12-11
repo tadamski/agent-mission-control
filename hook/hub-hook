@@ -71,7 +71,7 @@ def main():
         sys.exit(0)
 
     runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    hub_dir = os.path.join(runtime_dir, "agent-hub")
+    hub_dir = os.environ.get("AGENT_HUB_DIR") or os.path.join(runtime_dir, "agent-hub")
     cache_file = os.path.join(hub_dir, "agents-cache.json")
     policy_file = os.path.join(hub_dir, "policy.json")
     sock_path = os.path.join(hub_dir, "hub.sock")
