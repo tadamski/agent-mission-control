@@ -23,6 +23,7 @@ class StateMachine:
         self.debounce_tasks: Dict[str, asyncio.Task] = {}  # item_key -> asyncio.Task
         self.idle_tasks: Dict[str, asyncio.Task] = {}      # session_id -> asyncio.Task
         self.expiry_task: Optional[asyncio.Task] = None    # at most one auto-approve expiry timer
+        self.calibrator = None                             # set by the daemon; learns tab uuids lazily on waits
         self.policy_mgr.on_auto_changed = self.reschedule_policy_expiry
 
     def _get_agent_capability(self, agent_kind: str, cap_name: str, default: Any = False) -> Any:
@@ -141,6 +142,8 @@ class StateMachine:
             if session.total_waits_count() == 0:
                 session.status = "TURN_DONE"
                 audio.play_complete(self.policy_mgr)
+                if self.calibrator:  # also a "waiting for the user" state; auto-approve means waits may never happen
+                    self.calibrator.request(session)
                 # Schedule 60s idle timer
                 if session_id in self.idle_tasks:
                     self.idle_tasks[session_id].cancel()
@@ -220,6 +223,8 @@ class StateMachine:
                 )
                 self._refresh_ui()
                 self.registry.save_to_disk()
+                if self.calibrator:
+                    self.calibrator.request(session)
         except asyncio.CancelledError:
             pass
         finally:

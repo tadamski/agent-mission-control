@@ -17,6 +17,14 @@ AGENTS_CACHE_PATH = os.path.join(HUB_RUNTIME_DIR, "agents-cache.json")
 AUTO_APPROVE_DEFAULT_SECONDS = 8 * 3600  # default auto-approve duration; 0 = until disarmed (explicit opt-in only)
 AUTO_EXPIRY_WARN_SECONDS = 600           # warn once when this many seconds remain
 
+# Tab calibration (DECISIONS D6 exception, calibration path ONLY, never the jump path): when a session waits and its
+# tab uuid is unknown, forge Ptyxis shell-integration termprops on its tty so Ptyxis announces the tab uuid.
+# Enabled after the throwaway `top` test (8 forged cycles, no corruption, user-confirmed). Set False to disable.
+TTY_CALIBRATION = True
+CALIB_PREEXEC_DELAY_SECONDS = 1.0   # Ptyxis needs >=250ms plus time to poll the foreground command line
+CALIB_WINDOW_SECONDS = 3.0          # AddNotification arriving this long after the forged precmd is attributed
+CALIB_RETRY_SECONDS = 60.0          # per-session minimum between attempts
+
 DEBOUNCE_DELAY_SECONDS = 0.400  # 400ms debounce
 IDLE_TIMEOUT_SECONDS = 60.0
 PROCESS_SCAN_INTERVAL_SECONDS = 10.0

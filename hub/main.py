@@ -22,6 +22,8 @@ from hub.state_machine import StateMachine
 from hub.socket_server import start_socket_server, ensure_listening
 from hub.liveness import reconcile_liveness
 from hub.jump import jump_to_session
+from hub.tab_harvest import TabHarvester
+from hub.calibrate import Calibrator
 
 try:
     import gi
@@ -48,6 +50,10 @@ class HubDaemon:
             tray_mgr=self.tray_mgr,
             agents_cache=self.agents_cache
         )
+        self.tab_harvester = TabHarvester()
+        self.calibrator = Calibrator(self.registry)
+        self.tab_harvester.on_tab = self.calibrator.on_tab
+        self.state_machine.calibrator = self.calibrator
         self.transport = None
         self.running = True
 
@@ -110,6 +116,7 @@ class HubDaemon:
         liveness_task = asyncio.create_task(self.liveness_loop())
         glib_task = asyncio.create_task(self.glib_iteration_loop())
         watchdog_task = asyncio.create_task(self.socket_watchdog_loop())
+        tabs_task = asyncio.create_task(self.tab_harvester.run())
 
         stop_event = asyncio.Event()
         loop = asyncio.get_running_loop()
@@ -125,6 +132,8 @@ class HubDaemon:
         liveness_task.cancel()
         glib_task.cancel()
         watchdog_task.cancel()
+        await self.tab_harvester.stop()
+        tabs_task.cancel()
         if self.transport is not None:
             self.transport.close()
         if os.path.exists(config.SOCKET_PATH):

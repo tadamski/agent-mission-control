@@ -7,6 +7,7 @@ Commands:
   trace [-n N]             Show last N hook decisions (read-only, default 40)
   list                     List all registered sessions and wait queues
   auto on|off [--for 8h]  Toggle auto-approve mode (default 8h; --for 0 = until disarmed)
+  tabs                     Show harvested Ptyxis tab uuids (uuid and age only)
   doctor                   Read-only health check (socket, desktop entry, unmonitored agent processes)
   mark <name> [--group G]  Register a manual terminal pane
 """
@@ -134,6 +135,22 @@ def cmd_list(args):
             summary = "Turn finished"
 
         print(f"{name[:27]:<28} {sid12:<12} {pid:<8} {kind[:8]:<8} {st:<10} {jump:<5} {summary[:40]}")
+
+def cmd_tabs(args):
+    """Tab uuids harvested from Ptyxis notifications (uuid + age only; never any notification text)."""
+    tabs = load_json(os.path.join(HUB_RUNTIME_DIR, "tabs.json")).get("tabs", {})
+    rows = sorted(((float(ts), u) for u, ts in tabs.items() if is_tab_uuid(u)), reverse=True)
+    if not rows:
+        print("No tab uuids harvested yet.")
+        return
+    now = time.time()
+    owners = {s.get("ptyxis_tab"): s.get("name") or sid
+              for sid, s in load_json(REGISTRY_PATH).get("sessions", {}).items() if s.get("ptyxis_tab")}
+    print(f"{'TAB UUID':<38} {'AGE':>6}  SESSION")
+    for ts, u in rows:
+        age = max(0, int(now - ts))
+        age_s = f"{age}s" if age < 120 else (f"{age // 60}m" if age < 7200 else f"{age // 3600}h")
+        print(f"{u:<38} {age_s:>6}  {owners.get(u, '-')}")
 
 def cmd_auto(args):
     if args.action == "on":
@@ -335,6 +352,7 @@ def main():
     sub.add_parser("status", help="Show Hub status")
     sub.add_parser("list", help="List registered sessions")
     sub.add_parser("doctor", help="Run diagnostic health check")
+    sub.add_parser("tabs", help="Show harvested Ptyxis tab uuids (uuid and age only)")
 
     p_trace = sub.add_parser("trace", help="Show recent hook decisions (read-only)")
     p_trace.add_argument("-n", type=int, default=40, help="Number of lines to show (default: 40)")
@@ -365,6 +383,8 @@ def main():
         cmd_status(args)
     elif args.command == "list":
         cmd_list(args)
+    elif args.command == "tabs":
+        cmd_tabs(args)
     elif args.command == "auto":
         cmd_auto(args)
     elif args.command == "doctor":
