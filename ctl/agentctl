@@ -10,6 +10,8 @@ Commands:
   tabs                     Show harvested Ptyxis tab uuids (uuid and age only)
   doctor                   Read-only health check (socket, desktop entry, unmonitored agent processes)
   mark <name> [--group G]  Register a manual terminal pane
+  new-tab --name N [--cwd D] [--agent bob|claude | --cmd "COMMAND"]
+                           Open a named Ptyxis tab (agent, command, or plain shell) that registers itself
 """
 import sys
 import os
@@ -131,6 +133,8 @@ def cmd_list(args):
             if summary:
                 break
 
+        if not summary and s.get("kind", "agent") != "agent" and s.get("summary"):
+            summary = s["summary"]
         if not summary and st in ("TURN_DONE", "IDLE"):
             summary = "Turn finished"
 
@@ -345,6 +349,15 @@ def cmd_spawn(args):
     if not result.hub_ok:
         sys.exit(1)
 
+def cmd_new_tab(args):
+    from ctl.agent_launch_impl import new_tab, NewTabError
+    try:
+        name = new_tab(args.name, cwd=args.cwd, agent=args.agent, command=args.cmd)
+    except NewTabError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(2)
+    print(f"Opened tab '{name}'")
+
 def main():
     parser = argparse.ArgumentParser(description="Agent Attention Hub Control CLI")
     sub = parser.add_subparsers(dest="command")
@@ -378,6 +391,13 @@ def main():
     p_spawn.add_argument("--cwd", default=None, help="Working directory")
     p_spawn.add_argument("--cmd", default=None, help="Custom command")
 
+    p_tab = sub.add_parser("new-tab", help="Open a named Ptyxis tab that registers itself with the hub")
+    p_tab.add_argument("--name", required=True, help="Tab title and card name (max 80 printable characters)")
+    p_tab.add_argument("--cwd", default=None, help="Working directory (default: $HOME)")
+    p_what = p_tab.add_mutually_exclusive_group()
+    p_what.add_argument("--agent", default=None, help="Run this agent (as configured in agents.d, e.g. bob or claude)")
+    p_what.add_argument("--cmd", default=None, help="Run this command, report finished/failed, then keep a shell")
+
     args = parser.parse_args()
     if args.command == "status":
         cmd_status(args)
@@ -399,6 +419,8 @@ def main():
         cmd_jump(args)
     elif args.command == "spawn":
         cmd_spawn(args)
+    elif args.command == "new-tab":
+        cmd_new_tab(args)
     else:
         parser.print_help()
 

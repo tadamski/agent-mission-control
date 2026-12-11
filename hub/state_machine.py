@@ -67,6 +67,9 @@ class StateMachine:
 
         session_id = str(sess_data.get("id"))
         session_name = sess_data.get("name")
+        sess_kind = sess_data.get("kind")
+        if sess_kind not in ("agent", "manual", "shell-command"):
+            sess_kind = "agent"
         pid = int(sess_data.get("pid", 0))
         agent_kind = agent_data.get("kind", "generic")
         cwd = sess_data.get("cwd", "")
@@ -81,9 +84,12 @@ class StateMachine:
             session_id=session_id, pid=pid, agent_kind=agent_kind, cwd=cwd,
             name=session_name,
             tty=tty, scope=scope, ptyxis_tab=ptyxis_tab, group=group,
-            kitty_window_id=kitty_window_id, x11_win_id=x11_win_id
+            kitty_window_id=kitty_window_id, x11_win_id=x11_win_id,
+            kind=sess_kind, name_locked=bool(sess_data.get("name_locked"))
         )
 
+        session = self.fold_into_terminal_row(session)
+        session_id = session.id
         self.supersede_stale(session)
 
         tool_name = event_obj.get("tool")
@@ -91,6 +97,10 @@ class StateMachine:
         corr_key = self._make_correlation_key(agent_kind, event_obj)
 
         has_res_event = self._get_agent_capability(agent_kind, "has_resolution_event", False)
+
+        # Non-agent rows (new-tab commands / shells) show their last summary on the card
+        if session.kind != "agent" and event_obj.get("summary"):
+            session.summary = str(event_obj["summary"])[:200]
 
         # 1. Entering Wait: needs_permission | needs_answer | needs_form
         if ev_type in ("needs_permission", "needs_answer", "needs_form"):
@@ -164,28 +174,70 @@ class StateMachine:
             self.notif_mgr.withdraw_notification(session_id)
             self.registry.remove_session(session_id)
 
+        # 8. Registered from inside a tab (agentctl mark / new-tab): idle, nothing to announce
+        elif ev_type == "manual_mark":
+            if session.total_waits_count() == 0 and session.status == "WORKING":
+                session.status = "IDLE"
+            if self.calibrator:
+                self.calibrator.request(session)
+
         self._refresh_ui()
         self.registry.save_to_disk()
 
+    def _drop_row(self, old_id: str):
+        self.notif_mgr.withdraw_notification(old_id)
+        task = self.idle_tasks.pop(old_id, None)
+        if task:
+            task.cancel()
+        del self.registry.sessions[old_id]
+
+    def _absorb(self, keep: RegisteredSession, gone: RegisteredSession):
+        """Carry over from `gone` (about to be dropped) what must not be lost; `keep` stays the row."""
+        if gone.name_locked and not keep.name_locked:  # a name the user chose outlives the row it was set on
+            keep.name, keep.name_locked = gone.name, True
+        if gone.ptyxis_tab and not keep.ptyxis_tab:
+            keep.ptyxis_tab = gone.ptyxis_tab
+        if not gone.has_terminal() and gone.last_event_ts > keep.last_event_ts:
+            # newer row of the same process that never saw a terminal: its name/status/summary/time are the latest
+            if not keep.name_locked:
+                keep.name = gone.name
+            keep.status = gone.status
+            keep.summary = gone.summary or keep.summary
+            keep.last_event_ts = gone.last_event_ts
+            for k, items in gone.outstanding_waits.items():
+                keep.outstanding_waits.setdefault(k, []).extend(items)
+
     def supersede_stale(self, session: RegisteredSession) -> list:
-        """Drop older rows for the same pid+terminal (e.g. a hash-id row left by an older hook version)."""
+        """Drop other rows made stale by `session` (same pid; see SessionRegistry.find_superseded)."""
         removed = []
         for old_id in self.registry.find_superseded(session):
             print(f"[Hub] superseded stale session {old_id} by {session.id} (pid {session.pid})", flush=True)
-            self.notif_mgr.withdraw_notification(old_id)
-            task = self.idle_tasks.pop(old_id, None)
-            if task:
-                task.cancel()
-            del self.registry.sessions[old_id]
+            self._absorb(session, self.registry.sessions[old_id])
+            self._drop_row(old_id)
             removed.append(old_id)
         return removed
+
+    def fold_into_terminal_row(self, session: RegisteredSession) -> RegisteredSession:
+        """`session` has no terminal info but another row for the same pid does: keep that row (see _absorb), drop
+        `session`. Returns the surviving row."""
+        keep = self.registry.find_terminal_row(session)
+        if keep is None:
+            return session
+        print(f"[Hub] merged terminal-less session {session.id} into {keep.id} (pid {session.pid})", flush=True)
+        self._absorb(keep, session)
+        self._drop_row(session.id)
+        return keep
 
     def supersede_all(self) -> list:
         """One-time startup pass: apply the supersede rule across a loaded registry, newest row wins."""
         removed = []
         for s in sorted(list(self.registry.sessions.values()), key=lambda x: x.last_event_ts):
             if s.id in self.registry.sessions:
-                removed.extend(self.supersede_stale(s))
+                keep = self.fold_into_terminal_row(s)
+                if keep is not s:
+                    removed.append(s.id)
+                else:
+                    removed.extend(self.supersede_stale(s))
         return removed
 
     def _pop_wait_item(self, session: RegisteredSession, corr_key: str):

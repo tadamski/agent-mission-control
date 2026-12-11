@@ -104,16 +104,20 @@ def reconcile_liveness(registry: SessionRegistry) -> List[Dict]:
 
                 if c_pid and c_sid and os.path.exists(f"/proc/{c_pid}") and c_kind == "interactive":
                     registered_pids.add(c_pid)
-                    # Get or create session in registry
-                    csess = registry.get_or_create(
-                        session_id=c_sid,
-                        pid=c_pid,
-                        agent_kind="claude",
-                        cwd=c_cwd,
-                        group=None,
-                        kind="agent"
-                    )
-                    csess.name = c_name
+                    # Reuse the row hooks/new-tab already made for this pid (it has the terminal info); only
+                    # create a bare c_sid row when nothing else knows this process.
+                    csess = next((s for s in registry.sessions.values() if s.pid == c_pid), None)
+                    if csess is None:
+                        csess = registry.get_or_create(
+                            session_id=c_sid,
+                            pid=c_pid,
+                            agent_kind="claude",
+                            cwd=c_cwd,
+                            group=None,
+                            kind="agent"
+                        )
+                    if not csess.name_locked:
+                        csess.name = c_name
                     # If no active hook waits, map status from registry file
                     if csess.total_waits_count() == 0:
                         if c_status == "busy":

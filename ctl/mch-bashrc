@@ -1,0 +1,12 @@
+# Used only by shells that ctl/mch-tab starts (bash --rcfile). Your normal bash setup, except that the tab title
+# the user typed stays: prompt hooks that set the terminal title (OSC 0/2, e.g. Fedora's) are dropped.
+[ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc"
+_mch_pc=()
+for _mch_c in "${PROMPT_COMMAND[@]}"; do
+    case "$_mch_c" in
+        *']0;'*|*']2;'*) ;;
+        *) _mch_pc+=("$_mch_c") ;;
+    esac
+done
+PROMPT_COMMAND=("${_mch_pc[@]}")
+unset _mch_pc _mch_c

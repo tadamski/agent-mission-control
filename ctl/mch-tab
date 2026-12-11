@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""mch-tab — runs INSIDE a new Ptyxis tab (started by `agentctl new-tab` / the HUD) and registers it with the hub.
+
+  mch-tab --name NAME                  plain shell
+  mch-tab --name NAME --agent bob      agent (exec'd; hooks keep updating the same row)
+  mch-tab --name NAME --cmd "COMMAND"  runs COMMAND, reports finished/failed, then leaves an interactive shell
+
+The registering process keeps one pid for the life of the tab (exec, never fork-and-wait for the long-lived part),
+so the row carries the real pid and /dev/pts/N tty. Name and command arrive as argv elements, never in a shell string.
+"""
+import os
+import sys
+import time
+import signal
+import shutil
+import argparse
+import subprocess
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
+from hub import config
+from hub.calibrate import PREEXEC, PRECMD          # one definition of the forged termprop bytes (D8)
+from hub.registry import is_tab_uuid
+from ctl.agent_launch_impl import NESTING_ENV_VARS, validate_name, NewTabError, _register_with_hub
+
+HARVEST_DELAY_SECONDS = 3.0
+
+
+def _tty():
+    try:
+        tty = os.readlink("/proc/self/fd/0")
+    except OSError:
+        return None
+    return tty if tty.startswith("/dev/pts/") else None
+
+
+def _scope():
+    try:
+        with open("/proc/self/cgroup", "r") as f:
+            for line in f:
+                if "ptyxis-spawn-" in line:
+                    return line.strip().split(":")[-1]
+    except OSError:
+        pass
+    return None
+
+
+def _register(sid, name, kind, agent_kind, event_type, summary):
+    cwd = os.getcwd()
+    return _register_with_hub(config.SOCKET_PATH, {
+        "schema_version": 2,
+        "ts": time.time(),
+        "agent": {"kind": agent_kind, "version": None},
+        "session": {"id": sid, "pid": os.getpid(), "name": name, "name_locked": True, "kind": kind,
+                    "group": "default", "cwd": cwd, "project_name": os.path.basename(cwd)},
+        "terminal": {"tty": _tty(), "scope": _scope(),
+                     "ptyxis_tab": (os.environ.get("PTYXIS_TAB") if is_tab_uuid(os.environ.get("PTYXIS_TAB")) else None)},
+        "event": {"type": event_type, "tool": None, "summary": summary},
+    })
+
+
+def _harvest_later():
+    """After a short delay this tab writes the forged preexec/precmd pair to ITS OWN stdout (same bytes as the
+    daemon calibrator). If the Ptyxis window is unfocused at that moment Ptyxis announces the real tab uuid and
+    the hub learns it; otherwise the daemon calibrator keeps retrying. Detached so exec/Ctrl-C do not affect it."""
+    if not os.isatty(1) or os.fork() != 0:
+        return
+    try:
+        os.setsid()
+        time.sleep(HARVEST_DELAY_SECONDS)
+        os.write(1, PREEXEC)
+        time.sleep(config.CALIB_PREEXEC_DELAY_SECONDS)
+        os.write(1, PRECMD)
+    except OSError:
+        pass
+    os._exit(0)
+
+
+def _shell_argv():
+    shell = os.environ.get("SHELL") or "/bin/bash"
+    if not (os.path.isabs(shell) and os.access(shell, os.X_OK)):
+        shell = "/bin/bash"
+    if os.path.basename(shell) == "bash":   # keep the typed tab title: see ctl/mch-bashrc
+        return shell, [shell, "--rcfile", os.path.join(PROJECT_ROOT, "ctl", "mch-bashrc"), "-i"]
+    return shell, [shell, "-i"]
+
+
+def _exec_shell():
+    shell, argv = _shell_argv()
+    os.execv(shell, argv)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--name", required=True)
+    group = ap.add_mutually_exclusive_group()
+    group.add_argument("--agent")
+    group.add_argument("--cmd")
+    args = ap.parse_args()
+    try:
+        name = validate_name(args.name)
+    except NewTabError as e:
+        print(f"[mch] {e}", file=sys.stderr)
+        return 2
+
+    for var in NESTING_ENV_VARS + ("AGENT_HUB_SESSION",):
+        os.environ.pop(var, None)
+
+    if args.agent:
+        exe = shutil.which(args.agent)
+        os.environ["AGENT_HUB_SESSION"] = name      # the hook keys its rows by this name: same row, no duplicate
+        ok = _register(name, name, "agent", args.agent, "manual_mark", None)
+    elif args.cmd is not None:
+        ok = _register(f"tab-{os.getpid()}", name, "shell-command", "shell-command", "activity", "running")
+    else:
+        ok = _register(f"tab-{os.getpid()}", name, "manual", "manual", "manual_mark", "shell")
+    if not ok:
+        print("[mch] hub not reachable: this tab will not appear in the HUD", file=sys.stderr, flush=True)
+
+    _harvest_later()
+
+    if args.agent:
+        if exe:
+            os.execv(exe, [exe])
+        print(f"[mch] agent '{args.agent}' not found on PATH", file=sys.stderr, flush=True)
+    elif args.cmd is not None:
+        shell, _ = _shell_argv()
+        signal.signal(signal.SIGINT, lambda *_: None)   # Ctrl-C belongs to the command, not to this wrapper
+        rc = subprocess.call([shell, "-c", args.cmd])
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+        rc = 128 - rc if rc < 0 else rc
+        summary = f"finished (exit {rc})" if rc == 0 else f"failed (exit {rc})"
+        _register(f"tab-{os.getpid()}", name, "shell-command", "shell-command", "turn_done", summary)
+        print(f"\n[mch] {summary}", flush=True)
+    _exec_shell()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

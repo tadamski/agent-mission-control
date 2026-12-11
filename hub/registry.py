@@ -45,6 +45,11 @@ class RegisteredSession:
     status: str = "WORKING"  # "WORKING" | "WAITING" | "TURN_DONE" | "IDLE" | "UNMONITORED"
     last_event_ts: float = 0.0
     outstanding_waits: Dict[str, List[dict]] = field(default_factory=dict)
+    name_locked: bool = False  # name chosen by the user (new-tab / rename): event-derived names never overwrite it
+    summary: str = ""          # last one-line summary for non-agent rows (e.g. "finished (exit 0)")
+
+    def has_terminal(self) -> bool:
+        return bool(self.scope or self.tty or self.ptyxis_tab)
 
     def total_waits_count(self) -> int:
         return sum(len(items) for items in self.outstanding_waits.values())
@@ -68,7 +73,8 @@ class SessionRegistry:
                       ptyxis_tab: Optional[str] = None, group: Optional[str] = None,
                       kitty_window_id: Optional[int] = None,
                       x11_win_id: Optional[int] = None,
-                      kind: str = "agent") -> RegisteredSession:
+                      kind: str = "agent",
+                      name_locked: bool = False) -> RegisteredSession:
         if not name or not name.strip():
             name = session_id if not session_id.isdigit() else (os.path.basename(cwd) if cwd else f"{agent_kind}-{pid}")
         name = name.strip()
@@ -91,13 +97,17 @@ class SessionRegistry:
                 x11_win_id=x11_win_id,
                 status="WORKING",
                 last_event_ts=time.time(),
-                outstanding_waits={}
+                outstanding_waits={},
+                name_locked=name_locked
             )
         else:
             s = self.sessions[session_id]
             s.pid = pid
             s.last_event_ts = time.time()
-            if name: s.name = name
+            if name_locked:
+                s.name, s.name_locked = name, True
+            elif name and not s.name_locked:
+                s.name = name
             if cwd: s.cwd = cwd
             if tty: s.tty = tty
             if scope: s.scope = scope
@@ -108,14 +118,21 @@ class SessionRegistry:
         return self.sessions[session_id]
 
     def find_superseded(self, session: RegisteredSession) -> List[str]:
-        """Ids of OTHER sessions made stale by `session`: same pid, same terminal, strictly older last event.
+        """Ids of OTHER sessions made stale by `session` (the survivor), always the same pid.
 
-        Terminal identity is the scope when both sides have one, else the tty when both have one;
-        with neither available nothing is merged. Different pids are never merged.
+        - both rows have terminal info: same terminal (scope when both have one, else tty) and strictly older;
+        - the other row has NO terminal info (scope/tty/ptyxis_tab): it is the same process seen without a
+          terminal (e.g. a liveness-discovered row), so it goes, whether older or not.
+        Different pids are never merged. The opposite case (`session` has no terminal info, another row does)
+        is `find_terminal_row`.
         """
         stale = []
         for sid, other in self.sessions.items():
             if sid == session.id or other.pid != session.pid:
+                continue
+            if not other.has_terminal():
+                if session.has_terminal() or other.last_event_ts <= session.last_event_ts:
+                    stale.append(sid)
                 continue
             if session.scope and other.scope:
                 same_terminal = session.scope == other.scope
@@ -126,6 +143,15 @@ class SessionRegistry:
             if same_terminal and other.last_event_ts < session.last_event_ts:
                 stale.append(sid)
         return stale
+
+    def find_terminal_row(self, session: RegisteredSession) -> Optional[RegisteredSession]:
+        """If `session` has no terminal info, the same-pid row that has it (the row to keep), else None."""
+        if session.has_terminal():
+            return None
+        for sid, other in self.sessions.items():
+            if sid != session.id and other.pid == session.pid and other.has_terminal():
+                return other
+        return None
 
     def remove_session(self, session_id: str):
         if session_id in self.sessions:
