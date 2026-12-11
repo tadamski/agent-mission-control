@@ -124,6 +124,7 @@ def check_inv1b(root_dir):
             violations.append(f"{rel_path}: parse error: {e}")
             continue
 
+        rv_names = _require_version_aliases(tree)
         for node in ast.walk(tree):
             # 1. Imports of AppIndicator3
             if isinstance(node, ast.Import):
@@ -141,7 +142,7 @@ def check_inv1b(root_dir):
             elif isinstance(node, ast.Call):
                 func_name = ""
                 if isinstance(node.func, ast.Name):
-                    func_name = node.func.id
+                    func_name = "require_version" if node.func.id in rv_names else node.func.id
                 elif isinstance(node.func, ast.Attribute):
                     func_name = node.func.attr
                 if func_name == "require_version" and node.args:
@@ -155,19 +156,46 @@ def check_inv1b(root_dir):
 
     return violations
 
-def _node_references_policy(node):
-    """Checks if an AST expression references POLICY_PATH or a string containing 'policy.json'."""
+def _node_references_policy(node, tainted=frozenset()):
+    """Checks if an AST expression references POLICY_PATH, a string containing 'policy.json',
+    or a policy-tainted name."""
     if node is None:
         return False
     for sub in ast.walk(node):
         if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
             if "policy.json" in sub.value:
                 return True
-        elif isinstance(sub, ast.Name) and sub.id == "POLICY_PATH":
+        elif isinstance(sub, ast.Name) and (sub.id == "POLICY_PATH" or sub.id in tainted):
             return True
         elif isinstance(sub, ast.Attribute) and sub.attr == "POLICY_PATH":
             return True
     return False
+
+def _policy_tainted_names(tree):
+    """Names assigned (anywhere in the file) from an expression that references policy.
+
+    Simple intra-file taint to a fixed point, e.g. tmp = POLICY_PATH + ".tmp", p = Path(POLICY_PATH).
+    Accepted limits: no cross-file or cross-function tracking, scope-insensitive, and
+    getattr(...) / 'from gi import *' / bytes.fromhex / int.to_bytes / str.format are not modelled.
+    """
+    tainted = set()
+    for _ in range(5):
+        before = len(tainted)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign):
+                targets, value = node.targets, node.value
+            elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)):
+                targets, value = [node.target], node.value
+            else:
+                continue
+            if _node_references_policy(value, tainted):
+                for t in targets:
+                    for sub in ast.walk(t):
+                        if isinstance(sub, ast.Name):
+                            tainted.add(sub.id)
+        if len(tainted) == before:
+            break
+    return tainted
 
 def check_inv3(root_dir):
     """INV-3: Single policy writer: only hub/policy.py writes policy.json.
@@ -193,6 +221,9 @@ def check_inv3(root_dir):
                 violations.append(f"{rel_path}: parse error: {e}")
                 continue
 
+            tainted = _policy_tainted_names(tree)
+            refs = lambda n: _node_references_policy(n, tainted)  # noqa: E731
+
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Call):
                     continue
@@ -207,7 +238,7 @@ def check_inv3(root_dir):
                     full_func = ast.unparse(node.func)
 
                 # 1. open(file, mode, ...)
-                if func_name == "open":
+                if func_name == "open" and full_func != "os.open":
                     # Check mode argument
                     mode_str = None
                     file_arg = node.args[0] if node.args else None
@@ -220,13 +251,13 @@ def check_inv3(root_dir):
                             file_arg = kw.value
 
                     if mode_str and any(m in mode_str for m in ("w", "a", "x", "+")):
-                        if _node_references_policy(file_arg):
+                        if refs(file_arg):
                             violations.append(f"{rel_path}:{node.lineno}: open({ast.unparse(file_arg)}, '{mode_str}') touches policy")
 
                 # 2. os.open(path, flags, ...)
-                elif full_func == "os.open" or (func_name == "open" and "os." in full_func):
+                elif full_func == "os.open":
                     path_arg = node.args[0] if node.args else None
-                    if _node_references_policy(path_arg):
+                    if refs(path_arg):
                         flags_unparsed = ast.unparse(node.args[1]) if len(node.args) > 1 else ""
                         if any(w in flags_unparsed for w in ("O_WRONLY", "O_RDWR", "O_APPEND", "O_CREAT", "384")):
                             violations.append(f"{rel_path}:{node.lineno}: os.open({ast.unparse(path_arg)}, {flags_unparsed}) touches policy")
@@ -234,10 +265,7 @@ def check_inv3(root_dir):
                 # 3. os.replace / os.rename / shutil touching policy.json
                 elif full_func in ("os.replace", "os.rename") or full_func.startswith("shutil."):
                     for arg in node.args:
-                        if _node_references_policy(arg):
-                            # Note: ctl/agentctl save_policy is a known baseline CLI utility in legacy ctl
-                            if rel_path == os.path.join("ctl", "agentctl"):
-                                continue
+                        if refs(arg):
                             violations.append(f"{rel_path}:{node.lineno}: {full_func}(...) references policy via {ast.unparse(arg)}")
 
                 # 4. Other mutating calls (pathlib methods, os.remove/unlink/truncate/chmod).
@@ -247,15 +275,16 @@ def check_inv3(root_dir):
                     module_recv = isinstance(recv, ast.Name) and recv.id in ("os", "shutil")
                     if module_recv:
                         if func_name in ("remove", "unlink", "truncate", "chmod") and recv.id == "os":
-                            if any(_node_references_policy(a) for a in node.args):
+                            if any(refs(a) for a in node.args):
                                 violations.append(f"{rel_path}:{node.lineno}: {full_func}(...) touches policy")
-                    elif func_name in ("write_text", "write_bytes", "touch", "unlink"):
-                        if _node_references_policy(recv):
+                    elif func_name in ("write_text", "write_bytes", "touch", "unlink", "chmod",
+                                       "symlink_to", "hardlink_to", "rmdir"):
+                        if refs(recv):
                             violations.append(f"{rel_path}:{node.lineno}: {full_func}(...) touches policy")
                     elif func_name in ("rename", "replace"):
-                        if _node_references_policy(recv) or any(_node_references_policy(a) for a in node.args):
+                        if refs(recv) or any(refs(a) for a in node.args):
                             violations.append(f"{rel_path}:{node.lineno}: {full_func}(...) touches policy")
-                    elif func_name == "open" and _node_references_policy(recv):
+                    elif func_name == "open" and refs(recv):
                         pmode = node.args[0] if node.args else None
                         for kw in node.keywords:
                             if kw.arg == "mode":
@@ -317,7 +346,7 @@ def check_inv4(root_dir):
             # 3. open() of path starting with /dev/pts or /dev/tty
             elif isinstance(node, ast.Call):
                 # chr(27) / chr(7) / bytes([27]) / bytes((0x1b,)): computed ESC or BEL
-                if isinstance(node.func, ast.Name) and node.func.id in ("chr", "bytes"):
+                if isinstance(node.func, ast.Name) and node.func.id in ("chr", "bytes", "bytearray"):
                     if {27, 7} & {i for a in node.args for i in _const_ints(a)}:
                         violations.append(f"{rel_path}:{node.lineno}: computed escape byte via {ast.unparse(node)}")
                 func_name = ""

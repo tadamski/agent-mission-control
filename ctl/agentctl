@@ -35,13 +35,23 @@ def load_json(p):
             pass
     return {}
 
-def save_policy(pdata):
-    os.makedirs(HUB_RUNTIME_DIR, exist_ok=True)
-    tmp = POLICY_PATH + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with open(fd, "w", encoding="utf-8") as f:
-        json.dump(pdata, f, indent=2)
-    os.replace(tmp, POLICY_PATH)
+def send_control(action, **kwargs):
+    """Send a control datagram to the daemon (the sole writer of policy.json). Exits 1 if unreachable."""
+    payload = {
+        "schema_version": 2,
+        "ts": time.time(),
+        "event": {"type": "control", "action": action, **kwargs},
+    }
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        try:
+            s.settimeout(2)
+            s.sendto(json.dumps(payload).encode("utf-8"), SOCKET_PATH)
+        finally:
+            s.close()
+    except OSError:
+        print(f"Error: hub daemon not reachable at {SOCKET_PATH}", file=sys.stderr)
+        sys.exit(1)
 
 def cmd_status(args):
     reg = load_json(REGISTRY_PATH)
@@ -95,7 +105,6 @@ def cmd_list(args):
         print(f"{pid:<8} {kind:<8} {st:<12} {name[:22]:<24} {summary[:40]}")
 
 def cmd_auto(args):
-    pol = load_json(POLICY_PATH)
     if args.action == "on":
         duration = 1800
         if args.duration:
@@ -107,26 +116,19 @@ def cmd_auto(args):
             elif d_str.isdigit():
                 duration = int(d_str)
 
-        pol["enabled"] = True
-        pol["expires_at"] = time.time() + duration if duration > 0 else 0
-        save_policy(pol)
-        print(f"Auto-approve enabled for {duration // 60} minutes.")
+        send_control("set_auto", enabled=True, duration=duration)
+        print(f"Auto-approve enable requested for {duration // 60} minutes.")
     elif args.action == "off":
-        pol["enabled"] = False
-        pol["expires_at"] = 0
-        save_policy(pol)
-        print("Auto-approve disabled.")
+        send_control("set_auto", enabled=False)
+        print("Auto-approve disable requested.")
 
 def cmd_sound(args):
-    pol = load_json(POLICY_PATH)
     if args.action == "on":
-        pol["sound_enabled"] = True
-        save_policy(pol)
-        print("Sound alerts enabled (ring ON 🔔).")
+        send_control("set_sound", enabled=True)
+        print("Sound alerts enable requested (ring ON 🔔).")
     elif args.action == "off":
-        pol["sound_enabled"] = False
-        save_policy(pol)
-        print("Sound alerts disabled (MUTED 🔇).")
+        send_control("set_sound", enabled=False)
+        print("Sound alerts disable requested (MUTED 🔇).")
 
 def cmd_trace(args):
     path = os.path.join(HUB_RUNTIME_DIR, "hook-trace.log")

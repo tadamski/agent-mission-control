@@ -306,6 +306,56 @@ async def test_suite():
         assert (reg_stat.st_mode & 0o777) == 0o600, f"Registry mode is {oct(reg_stat.st_mode)}"
         print(f"[10b] Persisted State Files Mode 0600 (policy.json, registry.json): {PASS}")
 
+        # 10c. agentctl auto|sound go through the daemon (single policy writer), never the file
+        agentctl_path = os.path.join(PROJECT_ROOT, "ctl", "agentctl")
+        tmp_policy = config.POLICY_PATH + ".tmp"
+
+        async def run_agentctl(*cli_args, env=None):
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable, agentctl_path, *cli_args,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env)
+            out, err = await proc.communicate()
+            await asyncio.sleep(0.2)  # let the datagram reach the in-process daemon
+            return proc.returncode, out.decode(), err.decode()
+
+        rc, out, err = await run_agentctl("auto", "on", "--for", "5m")
+        assert rc == 0, f"agentctl auto on failed rc={rc} err={err}"
+        assert policy_mgr.policy["enabled"] is True and policy_mgr.policy["expires_at"] > time.time() + 200, policy_mgr.policy
+        assert not os.path.exists(tmp_policy), "agentctl left policy.json.tmp (wrote the file itself)"
+        rc, out, err = await run_agentctl("sound", "off")
+        assert rc == 0 and policy_mgr.policy["sound_enabled"] is False, (rc, err, policy_mgr.policy)
+        assert policy_mgr.policy["enabled"] is True, "sound off must not revert auto-approve"
+        assert not os.path.exists(tmp_policy)
+        rc, out, err = await run_agentctl("auto", "off")
+        assert rc == 0 and policy_mgr.policy["enabled"] is False and policy_mgr.policy["expires_at"] == 0, (rc, err, policy_mgr.policy)
+        assert policy_mgr.policy["sound_enabled"] is False, "auto off must not revert sound"
+        assert not os.path.exists(tmp_policy)
+        rc, out, err = await run_agentctl("sound", "on")
+        assert rc == 0 and policy_mgr.policy["sound_enabled"] is True, (rc, err, policy_mgr.policy)
+        with open(config.POLICY_PATH, "r", encoding="utf-8") as pf:
+            disk_pol = json.load(pf)
+        assert disk_pol["enabled"] is False and disk_pol["sound_enabled"] is True, disk_pol
+
+        # No daemon: fails loudly (exit 1) and creates no policy.json
+        empty_hub = tempfile.mkdtemp(prefix="agent-hub-smoke-nodaemon-")
+        try:
+            rc, out, err = await run_agentctl("auto", "on", env={**os.environ, "AGENT_HUB_DIR": empty_hub})
+            assert rc == 1 and "hub daemon not reachable" in err, (rc, out, err)
+            assert os.listdir(empty_hub) == [], f"agentctl created files without a daemon: {os.listdir(empty_hub)}"
+        finally:
+            shutil.rmtree(empty_hub, ignore_errors=True)
+
+        # Timer path: digits = seconds; the daemon's expiry timer must flip it off
+        rc, out, err = await run_agentctl("auto", "on", "--for", "2")
+        assert rc == 0 and policy_mgr.policy["enabled"] is True, (rc, err, policy_mgr.policy)
+        deadline = time.time() + 4
+        while policy_mgr.policy["enabled"] and time.time() < deadline:
+            await asyncio.sleep(0.05)
+        assert policy_mgr.policy["enabled"] is False, "Daemon timer did not expire agentctl auto on 2 within 4s"
+        await asyncio.sleep(0.3)
+        notif_mgr.notices.clear()  # the expiry notice belongs to this test, not to [10e]
+        print(f"[10c] agentctl auto|sound -> daemon control datagrams (no direct write, no-daemon exit 1, expiry timer): {PASS}")
+
         # 10d. Hook decision trace (hook-trace.log) + persisted auto-approve audit
         trace_path = os.path.join(config.HUB_RUNTIME_DIR, "hook-trace.log")
         if os.path.exists(trace_path):
