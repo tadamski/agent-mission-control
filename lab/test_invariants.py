@@ -42,6 +42,20 @@ def get_python_files(directory, include_scripts=False):
                     pass
     return sorted(py_files)
 
+def _require_version_aliases(tree):
+    """Local names bound by 'from gi import require_version [as alias]'.
+
+    Calls through 'import gi as <alias>; <alias>.require_version(...)' are already
+    covered because attribute calls are matched on the attribute name alone.
+    """
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "gi":
+            for alias in node.names:
+                if alias.name == "require_version":
+                    names.add(alias.asname or alias.name)
+    return names
+
 def check_inv1(root_dir):
     """INV-1: Daemon never imports GTK4, Libadwaita, Gdk 4.0, or hud."""
     hub_dir = os.path.join(root_dir, "hub")
@@ -56,6 +70,7 @@ def check_inv1(root_dir):
             violations.append(f"{rel_path}: parse error: {e}")
             continue
 
+        rv_names = _require_version_aliases(tree)
         for node in ast.walk(tree):
             # 1. Imports of 'hud'
             if isinstance(node, ast.Import):
@@ -77,7 +92,7 @@ def check_inv1(root_dir):
             elif isinstance(node, ast.Call):
                 func_name = ""
                 if isinstance(node.func, ast.Name):
-                    func_name = node.func.id
+                    func_name = "require_version" if node.func.id in rv_names else node.func.id
                 elif isinstance(node.func, ast.Attribute):
                     func_name = node.func.attr
                 if func_name == "require_version" and node.args:
@@ -225,7 +240,39 @@ def check_inv3(root_dir):
                                 continue
                             violations.append(f"{rel_path}:{node.lineno}: {full_func}(...) references policy via {ast.unparse(arg)}")
 
+                # 4. Other mutating calls (pathlib methods, os.remove/unlink/truncate/chmod).
+                # os.replace/os.rename/shutil.* on module receivers stay in branch 3 above.
+                if isinstance(node.func, ast.Attribute):
+                    recv = node.func.value
+                    module_recv = isinstance(recv, ast.Name) and recv.id in ("os", "shutil")
+                    if module_recv:
+                        if func_name in ("remove", "unlink", "truncate", "chmod") and recv.id == "os":
+                            if any(_node_references_policy(a) for a in node.args):
+                                violations.append(f"{rel_path}:{node.lineno}: {full_func}(...) touches policy")
+                    elif func_name in ("write_text", "write_bytes", "touch", "unlink"):
+                        if _node_references_policy(recv):
+                            violations.append(f"{rel_path}:{node.lineno}: {full_func}(...) touches policy")
+                    elif func_name in ("rename", "replace"):
+                        if _node_references_policy(recv) or any(_node_references_policy(a) for a in node.args):
+                            violations.append(f"{rel_path}:{node.lineno}: {full_func}(...) touches policy")
+                    elif func_name == "open" and _node_references_policy(recv):
+                        pmode = node.args[0] if node.args else None
+                        for kw in node.keywords:
+                            if kw.arg == "mode":
+                                pmode = kw.value
+                        if isinstance(pmode, ast.Constant) and isinstance(pmode.value, str) \
+                                and any(m in pmode.value for m in ("w", "a", "x", "+")):
+                            violations.append(f"{rel_path}:{node.lineno}: {full_func}('{pmode.value}') touches policy")
+
     return violations
+
+def _const_ints(node):
+    """Yields integer constants in node, descending into list/tuple displays."""
+    if isinstance(node, ast.Constant) and type(node.value) is int:
+        yield node.value
+    elif isinstance(node, (ast.List, ast.Tuple)):
+        for elt in node.elts:
+            yield from _const_ints(elt)
 
 def check_inv4(root_dir):
     """INV-4: Jump path contains no escape sequences or TTY injection."""
@@ -260,8 +307,19 @@ def check_inv4(root_dir):
             elif isinstance(node, ast.Name) and node.id in ("ioctl", "TIOCSTI"):
                 violations.append(f"{rel_path}:{node.lineno}: {node.id} reference")
 
+            # 2b. "%c" % 27 (computed ESC/BEL through printf-style formatting)
+            elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+                if isinstance(node.left, ast.Constant) and isinstance(node.left.value, (str, bytes)) \
+                        and ("%c" in node.left.value if isinstance(node.left.value, str) else b"%c" in node.left.value):
+                    if {27, 7} & set(_const_ints(node.right)):
+                        violations.append(f"{rel_path}:{node.lineno}: computed escape byte via {ast.unparse(node)}")
+
             # 3. open() of path starting with /dev/pts or /dev/tty
             elif isinstance(node, ast.Call):
+                # chr(27) / chr(7) / bytes([27]) / bytes((0x1b,)): computed ESC or BEL
+                if isinstance(node.func, ast.Name) and node.func.id in ("chr", "bytes"):
+                    if {27, 7} & {i for a in node.args for i in _const_ints(a)}:
+                        violations.append(f"{rel_path}:{node.lineno}: computed escape byte via {ast.unparse(node)}")
                 func_name = ""
                 if isinstance(node.func, ast.Name):
                     func_name = node.func.id
