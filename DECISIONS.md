@@ -4,7 +4,7 @@ Anything listed here has been tested and settled. If a design doc, report, or ta
 proposes one of these again, that document is wrong. Reopening requires a *new fact*
 (a version change, a new API), not a new hypothesis.
 
-Last updated: 2026-12-11
+Last updated: 2026-12-11 (D8)
 
 ---
 
@@ -98,6 +98,21 @@ and corrupting a TUI mid-redraw. Covered by invariant INV-4.
 Therefore **any jump claim for a Wayland window requires human confirmation.** Automated
 tests that assert `getactivewindow` prove nothing about Wayland windows, only X11 ones.
 Do not report a jump as verified on the basis of a log line or an rc=0.
+
+## D8. TTY calibration exception — ACCEPTED by the user 2026-12-11
+
+`hub/calibrate.py` may write forged VTE termprops (`vte.shell.preexec`, then `vte.shell.precmd`
+>=250 ms later) to a session's tty **from the daemon**, only to learn the real Ptyxis tab uuid
+(see D2). This is a deliberate, narrow exception to D6; the jump path itself still writes nothing
+to any tty (INV-4).
+
+Evidence: `top` survived 8 forged cycles intact; a live Bob session was identified and jumped to;
+the user confirmed both.
+
+- Kill switch: `config.TTY_CALIBRATION = False`.
+- Failure mode is benign: no uuid is learned and Jump stays disabled with its reason.
+- It only yields a uuid while the Ptyxis window is unfocused; it retries every 30 s for about an hour
+  while the session is not WORKING.
 
 ---
 
