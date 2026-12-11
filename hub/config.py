@@ -23,7 +23,8 @@ AUTO_EXPIRY_WARN_SECONDS = 600           # warn once when this many seconds rema
 TTY_CALIBRATION = True
 CALIB_PREEXEC_DELAY_SECONDS = 1.0   # Ptyxis needs >=250ms plus time to poll the foreground command line
 CALIB_WINDOW_SECONDS = 3.0          # AddNotification arriving this long after the forged precmd is attributed
-CALIB_RETRY_SECONDS = 60.0          # per-session minimum between attempts
+CALIB_RETRY_SECONDS = 30.0          # between attempts for one session
+CALIB_MAX_ATTEMPTS = 20             # ~10 min of retries per request while the session is not WORKING
 
 DEBOUNCE_DELAY_SECONDS = 0.400  # 400ms debounce
 IDLE_TIMEOUT_SECONDS = 60.0

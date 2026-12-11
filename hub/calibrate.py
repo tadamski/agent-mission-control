@@ -82,30 +82,42 @@ class Calibrator:
         self.registry = registry
         self.lock = asyncio.Lock()
         self.collecting: Optional[Set[str]] = None   # uuids seen in the attribution window
-        self.last_try: Dict[str, float] = {}
+        self.chains: Set[str] = set()                # sessions with a retry chain in flight
 
     def on_tab(self, uuid: str, ts: float):
         if self.collecting is not None:
             self.collecting.add(uuid)
 
     def request(self, session) -> None:
-        """Called when a session enters a wait (user probably away). Lazy, rate-limited, never blocks the caller."""
-        if not config.TTY_CALIBRATION or session.ptyxis_tab or not session.tty:
-            return
-        now = time.time()
-        if now - self.last_try.get(session.id, 0.0) < config.CALIB_RETRY_SECONDS:
-            return
-        self.last_try[session.id] = now
-        try:
-            asyncio.get_running_loop().create_task(self._run(session.id))
-        except RuntimeError:
-            pass
+        """Called when a session waits / finishes a turn (user maybe away). Never blocks the caller.
 
-    async def _run(self, session_id: str):
-        async with self.lock:                      # one session at a time
+        Ptyxis only announces a tab while its window is NOT active, so a single attempt made while the user is
+        watching yields nothing. Retry every CALIB_RETRY_SECONDS (up to CALIB_MAX_ATTEMPTS) while the session
+        stays non-WORKING; the first attempt after the user switches away succeeds.
+        """
+        if not config.TTY_CALIBRATION or session.ptyxis_tab or not session.tty or session.id in self.chains:
+            return
+        try:
+            task = asyncio.get_running_loop().create_task(self._chain(session.id))
+        except RuntimeError:
+            return
+        self.chains.add(session.id)
+        task.add_done_callback(lambda _t, sid=session.id: self.chains.discard(sid))
+
+    async def _chain(self, session_id: str):
+        for n in range(config.CALIB_MAX_ATTEMPTS):
             s = self.registry.sessions.get(session_id)
-            if not s or s.ptyxis_tab or not s.tty:
+            if not s or s.ptyxis_tab or not s.tty or s.status == "WORKING":
                 return
+            if await self._attempt(s) != "none":
+                return
+            await asyncio.sleep(config.CALIB_RETRY_SECONDS)
+        print(f"[Calibrate] {session_id}: gave up after {config.CALIB_MAX_ATTEMPTS} attempts", flush=True)
+
+    async def _attempt(self, s) -> str:
+        """One serialised attempt. Returns 'done' (identified), 'none' (nothing announced: retry), or 'stop'."""
+        session_id = s.id
+        async with self.lock:                      # one session at a time
             seen: Set[str] = set()
 
             def open_window():
@@ -115,7 +127,7 @@ class Calibrator:
                 why = await fire(s.tty, s.pid, open_window)
                 if why:
                     print(f"[Calibrate] {s.name}: skipped ({why})", flush=True)
-                    return
+                    return "stop"
                 await asyncio.sleep(config.CALIB_WINDOW_SECONDS)
             finally:
                 self.collecting = None
@@ -125,7 +137,7 @@ class Calibrator:
                     s.ptyxis_tab = next(iter(seen))
                     self.registry.save_to_disk()
                     print(f"[Calibrate] {s.name}: tab identified ({s.ptyxis_tab[:8]})", flush=True)
-            elif not seen:
-                print(f"[Calibrate] {s.name}: no tab announced (its window was probably focused); will retry on a later wait", flush=True)
-            else:
+                return "done"
+            if len(seen) > 1:
                 print(f"[Calibrate] {s.name}: {len(seen)} tabs announced at once; ambiguous, discarded", flush=True)
+            return "none"
