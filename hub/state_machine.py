@@ -7,7 +7,7 @@ import asyncio
 import time
 from typing import Dict, Any, Optional
 from . import config
-from .registry import SessionRegistry, RegisteredSession, WaitItem
+from .registry import SessionRegistry, RegisteredSession, WaitItem, validate_name
 from .policy import PolicyManager
 from .sinks import notifications, audio, tray
 
@@ -55,6 +55,8 @@ class StateMachine:
             elif action == "set_sound":
                 enabled = bool(event_obj.get("enabled", True))
                 self.policy_mgr.set_sound_enabled(enabled)
+            elif action == "rename":
+                self._rename(str(event_obj.get("session_id", "")), event_obj.get("name"))
             elif action == "jump":
                 sid = str(event_obj.get("session_id", ""))
                 if sid:
@@ -183,6 +185,22 @@ class StateMachine:
 
         self._refresh_ui()
         self.registry.save_to_disk()
+
+    def _rename(self, sid: str, name):
+        """User rename (agentctl / HUD): sets the name and locks it against event-derived names."""
+        sess = self.registry.sessions.get(sid)
+        try:
+            name = validate_name(name)
+        except ValueError as e:
+            print(f"[Hub] rename refused: {e}", flush=True)
+            return
+        if sess is None:
+            print("[Hub] rename refused: no such session", flush=True)
+        elif any(o.name == name for o in self.registry.sessions.values() if o is not sess):
+            print("[Hub] rename refused: name already in use", flush=True)
+        else:
+            sess.name, sess.name_locked = name, True
+            self.registry.save_to_disk()
 
     def _drop_row(self, old_id: str):
         self.notif_mgr.withdraw_notification(old_id)

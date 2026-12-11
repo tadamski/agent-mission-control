@@ -11,7 +11,6 @@ import tomllib
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MCH_TAB = os.path.join(PROJECT_ROOT, "ctl", "mch-tab")
-NAME_MAX = 80
 
 class NewTabError(Exception):
     """A new-tab request that was refused or failed; the message is safe to show the user."""
@@ -177,15 +176,12 @@ def launch_session(name: str = None, agent: str = "bob", cwd: str = None, comman
 # ---------------------------------------------------------------------------------------------------------------
 
 def validate_name(name) -> str:
-    """The user-chosen session name: non-empty, <= NAME_MAX chars, printable, no control chars/newlines."""
-    if not isinstance(name, str) or not name.strip():
-        raise NewTabError("name must not be empty")
-    name = name.strip()
-    if len(name) > NAME_MAX:
-        raise NewTabError(f"name is longer than {NAME_MAX} characters")
-    if not name.isprintable():
-        raise NewTabError("name contains control or non-printable characters")
-    return name
+    """The user-chosen session name (rules live in hub.registry.validate_name)."""
+    from hub.registry import validate_name as _validate
+    try:
+        return _validate(name)
+    except ValueError as e:
+        raise NewTabError(str(e))
 
 def known_agents() -> list:
     """Agent kinds configured in agents.d/*.toml (the single source of agent knowledge)."""

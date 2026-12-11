@@ -137,6 +137,7 @@ class HubDaemon:
         watchdog_task.cancel()
         await self.tab_harvester.stop()
         tabs_task.cancel()
+        self.registry.save_to_disk()   # a restart must never lose what was learned since the last periodic save
         if self.transport is not None:
             self.transport.close()
         if os.path.exists(config.SOCKET_PATH):

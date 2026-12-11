@@ -14,6 +14,20 @@ from . import config
 
 _TAB_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
+NAME_MAX = 80
+
+def validate_name(name) -> str:
+    """The user-chosen session name: non-empty, <= NAME_MAX chars, printable, no control chars/newlines.
+    Raises ValueError with a message that is safe to show the user."""
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("name must not be empty")
+    name = name.strip()
+    if len(name) > NAME_MAX:
+        raise ValueError(f"name is longer than {NAME_MAX} characters")
+    if not name.isprintable():
+        raise ValueError("name contains control or non-printable characters")
+    return name
+
 def is_tab_uuid(value) -> bool:
     """True only for a canonical lower-case UUID string. Gate for storing or passing a tab uuid anywhere."""
     return isinstance(value, str) and _TAB_UUID_RE.match(value) is not None
@@ -65,6 +79,9 @@ class RegisteredSession:
 class SessionRegistry:
     def __init__(self):
         self.sessions: Dict[str, RegisteredSession] = {}
+        # scope -> learned tab uuid. A cgroup scope lives exactly as long as its tab, so a row that is deleted and
+        # recreated in the same tab (Bob SessionEnd+SessionStart on /new or resume) gets its uuid back.
+        self.tab_memory: Dict[str, str] = {}
         config.ensure_runtime_dir()
 
     def get_or_create(self, session_id: str, pid: int, agent_kind: str, cwd: str,
@@ -82,6 +99,8 @@ class SessionRegistry:
             ptyxis_tab = None
 
         if session_id not in self.sessions:
+            if not ptyxis_tab and scope:
+                ptyxis_tab = self.tab_memory.get(scope)
             self.sessions[session_id] = RegisteredSession(
                 id=session_id,
                 pid=pid,
@@ -104,7 +123,7 @@ class SessionRegistry:
             s = self.sessions[session_id]
             s.pid = pid
             s.last_event_ts = time.time()
-            if name_locked:
+            if name_locked and not s.name_locked:   # the first lock wins; a repeated register never undoes a rename
                 s.name, s.name_locked = name, True
             elif name and not s.name_locked:
                 s.name = name
@@ -155,14 +174,25 @@ class SessionRegistry:
 
     def remove_session(self, session_id: str):
         if session_id in self.sessions:
+            self._update_tab_memory()
             del self.sessions[session_id]
             self.save_to_disk()
 
+    def _update_tab_memory(self):
+        for s in self.sessions.values():
+            if s.scope and is_tab_uuid(s.ptyxis_tab):
+                self.tab_memory[s.scope] = s.ptyxis_tab
+        if os.path.isdir("/sys/fs/cgroup"):   # forget tabs that no longer exist
+            for scope in [sc for sc in self.tab_memory if not os.path.exists("/sys/fs/cgroup" + sc)]:
+                del self.tab_memory[scope]
+
     def save_to_disk(self):
         try:
+            self._update_tab_memory()
             data = {
                 "saved_at": time.time(),
-                "sessions": {k: asdict(v) for k, v in self.sessions.items()}
+                "sessions": {k: asdict(v) for k, v in self.sessions.items()},
+                "tab_memory": self.tab_memory,
             }
             tmp_path = config.REGISTRY_PATH + ".tmp"
             fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -179,6 +209,10 @@ class SessionRegistry:
             with open(config.REGISTRY_PATH, "r", encoding="utf-8") as f:
                 data = json.load(f)
             raw_sessions = data.get("sessions", {})
+            mem = data.get("tab_memory", {})
+            if isinstance(mem, dict):
+                self.tab_memory = {k: v for k, v in mem.items()
+                                   if isinstance(k, str) and is_tab_uuid(v) and f"ptyxis-spawn-{v}" not in k}
             for sid, sdata in raw_sessions.items():
                 pid = sdata.get("pid")
                 # Verify process liveness via /proc/<pid>

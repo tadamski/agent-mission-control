@@ -87,7 +87,7 @@ class HudWindow(Adw.ApplicationWindow):
         new_box.append(new_icon)
         new_box.append(new_label)
         self.new_btn.set_child(new_box)
-        self.new_btn.set_tooltip_text("Start a new Bob agent in ~tomek (Ctrl+N)")
+        self.new_btn.set_tooltip_text("Open a new named session tab (Ctrl+N)")
         self.new_btn.add_css_class("suggested-action")
         self.new_btn.connect("clicked", self._on_new_session_clicked)
         self.header_bar.pack_start(self.new_btn)
@@ -122,36 +122,105 @@ class HudWindow(Adw.ApplicationWindow):
         self.header_bar.pack_end(auto_box)
 
     def _on_new_session_clicked(self, btn):
-        dlg = Adw.AlertDialog(
-            heading="Start New Bob Session",
-            body="Enter a distinctive name for this session (starts in ~/home/tomek):"
-        )
+        from ctl.agent_launch_impl import (new_tab, known_agents, validate_name, name_in_use, NewTabError)
+        agents = known_agents()
+        types = [f"Agent: {k}" for k in agents] + ["Command", "Shell"]
+
+        dlg = Adw.AlertDialog(heading="New Session", body="Opens a named tab in your Ptyxis window.")
         dlg.add_response("cancel", "Cancel")
-        dlg.add_response("start", "Start Agent")
+        dlg.add_response("start", "Open Tab")
         dlg.set_response_appearance("start", Adw.ResponseAppearance.SUGGESTED)
         dlg.set_default_response("start")
         dlg.set_close_response("cancel")
 
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        name_entry = Gtk.Entry(placeholder_text="Name (required), e.g. Outside cluster spike")
+        name_entry.set_activates_default(True)
+        type_dd = Gtk.DropDown.new(Gtk.StringList.new(types), None)
+        cmd_entry = Gtk.Entry(placeholder_text="Command, e.g. sleep 30; false")
+        cmd_entry.set_visible(False)
+        cwd_entry = Gtk.Entry(placeholder_text="Working directory (default: your home)")
+        err = Gtk.Label(xalign=0)
+        err.add_css_class("error")
+        for w in (name_entry, type_dd, cmd_entry, cwd_entry, err):
+            box.append(w)
+        dlg.set_extra_child(box)
+
+        def selected_type():
+            i = type_dd.get_selected()
+            return ("agent", agents[i]) if i < len(agents) else (("command", None) if types[i] == "Command" else ("shell", None))
+
+        def check(*_):
+            kind, _agent = selected_type()
+            cmd_entry.set_visible(kind == "command")
+            problem = None
+            if name_entry.get_text().strip():
+                try:
+                    if name_in_use(validate_name(name_entry.get_text())):
+                        problem = "A live session already has this name"
+                except NewTabError as e:
+                    problem = str(e)
+            if not problem and kind == "command" and cmd_entry.get_text().strip() == "" and cmd_entry.get_text() != "":
+                problem = "Command must not be blank"
+            cwd = cwd_entry.get_text().strip()
+            if not problem and cwd and not os.path.isdir(os.path.expanduser(cwd)):
+                problem = "Working directory does not exist"
+            err.set_text(problem or "")
+            ok = bool(name_entry.get_text().strip()) and not problem and (kind != "command" or bool(cmd_entry.get_text().strip()))
+            dlg.set_response_enabled("start", ok)
+
+        for w in (name_entry, cmd_entry, cwd_entry):
+            w.connect("changed", check)
+        type_dd.connect("notify::selected", check)
+        check()
+
+        def on_response(dialog, response_id):
+            if response_id != "start":
+                return
+            kind, agent = selected_type()
+            try:
+                name = new_tab(name_entry.get_text(), cwd=cwd_entry.get_text().strip() or None,
+                               agent=agent if kind == "agent" else None,
+                               command=cmd_entry.get_text() if kind == "command" else None)
+            except NewTabError as e:
+                self.show_toast(f"Could not open tab: {e}")
+                return
+            self.show_toast(f"Opened tab '{name}'")
+            # Ptyxis just took focus. Bring the HUD back so the Ptyxis window is unfocused (its tab uuid is then
+            # announced); is_active() is the compositor-reported focus of OUR window, so it is observable.
+            self.present()
+            GLib.timeout_add(800, lambda: print(f"[HUD] present() after new-tab: is_active={self.is_active()}", flush=True) or False)
+
+        dlg.connect("response", on_response)
+        dlg.present(self)
+
+    def _on_rename_clicked(self, btn, sdata: dict):
+        from ctl.agent_launch_impl import validate_name, NewTabError
+        sid = sdata.get("id", "")
+        dlg = Adw.AlertDialog(heading="Rename Session", body="The name is kept; automatic names will not replace it.")
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("rename", "Rename")
+        dlg.set_response_appearance("rename", Adw.ResponseAppearance.SUGGESTED)
+        dlg.set_default_response("rename")
+        dlg.set_close_response("cancel")
         entry = Gtk.Entry()
-        entry.set_placeholder_text("e.g. wildfly-auth or spike-http")
-        entry.set_margin_top(12)
-        entry.set_margin_bottom(12)
+        entry.set_text(sdata.get("name") or sid)
         entry.set_activates_default(True)
         dlg.set_extra_child(entry)
 
         def on_response(dialog, response_id):
-            if response_id == "start":
-                name = entry.get_text().strip()
-                if not name:
-                    name = f"bob-{time.strftime('%m%d-%H%M')}"
-                from ctl.agent_launch_impl import launch_session
-                win_id = launch_session(name=name, agent="bob", cwd=os.path.expanduser("~"))
-                if not getattr(win_id, "hub_ok", True):
-                    self.show_toast(f"Launched '{name}' but the hub is not reachable: it will NOT appear in HUD/tray")
-                elif win_id:
-                    self.show_toast(f"Started session '{name}' in dedicated window")
-                else:
-                    self.show_toast(f"Launched session '{name}'")
+            if response_id != "rename":
+                return
+            try:
+                new = validate_name(entry.get_text())
+            except NewTabError as e:
+                self.show_toast(f"Not renamed: {e}")
+                return
+            if any(o.get("name") == new for k, o in self.state_client.sessions.items() if k != sid):
+                self.show_toast(f"Not renamed: '{new}' is already used")
+                return
+            self.state_client.send_control("rename", session_id=sid, name=new)
+            self.show_toast(f"Renamed to '{new}'")
 
         dlg.connect("response", on_response)
         dlg.present(self)
@@ -266,8 +335,19 @@ class HudWindow(Adw.ApplicationWindow):
         name = sdata.get("name") or sdata.get("id", "agent")
         cwd = sdata.get("cwd", "")
 
-        # Distinctive session name as the prominent card title
-        row.set_title(f"[{agent_kind.upper()}] {name}")
+        # The user's name is the card title; the state is an icon in front of it
+        row.set_title(name)
+        summary_text = sdata.get("summary") or ""
+        if category == "working":
+            indicator = Gtk.Spinner()
+            indicator.start()
+        else:
+            icon = ("dialog-warning-symbolic" if category == "waiting"
+                    else "dialog-error-symbolic" if summary_text.startswith("failed")
+                    else "emblem-ok-symbolic")
+            indicator = Gtk.Image.new_from_icon_name(icon)
+        indicator.set_tooltip_text({"waiting": "Waiting for you", "working": "Working", "done": summary_text or "Idle"}[category])
+        row.add_prefix(indicator)
 
         # Extract subtitle / summary with clean folder information
         summary = ""
@@ -280,6 +360,9 @@ class HudWindow(Adw.ApplicationWindow):
                 break
             if summary:
                 break
+
+        if not summary and summary_text and sdata.get("kind", "agent") != "agent":
+            summary = summary_text
 
         folder_str = f"📁 {cwd}" if cwd else ""
         if summary:
@@ -310,6 +393,19 @@ class HudWindow(Adw.ApplicationWindow):
             jump_btn.set_tooltip_text(NO_JUMP_REASON)
             sub = row.get_subtitle() or ""
             row.set_subtitle(f"{sub}\n{NO_JUMP_REASON}" if sub else NO_JUMP_REASON)
+
+        kind_label = Gtk.Label(label=agent_kind)
+        kind_label.add_css_class("dim-label")
+        kind_label.set_valign(Gtk.Align.CENTER)
+        row.add_suffix(kind_label)
+
+        rename_btn = Gtk.Button.new_from_icon_name("document-edit-symbolic")
+        rename_btn.add_css_class("flat")
+        rename_btn.set_valign(Gtk.Align.CENTER)
+        rename_btn.set_tooltip_text("Rename")
+        rename_btn.update_property([Gtk.AccessibleProperty.LABEL], ["Rename session"])
+        rename_btn.connect("clicked", lambda b, s=sdata: self._on_rename_clicked(b, s))
+        row.add_suffix(rename_btn)
 
         row.add_suffix(jump_btn)
         return row

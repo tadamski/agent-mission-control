@@ -10,6 +10,7 @@ Commands:
   tabs                     Show harvested Ptyxis tab uuids (uuid and age only)
   doctor                   Read-only health check (socket, desktop entry, unmonitored agent processes)
   mark <name> [--group G]  Register a manual terminal pane
+  rename <id|name> <new name>  Rename a session (the name is then locked against automatic names)
   new-tab --name N [--cwd D] [--agent bob|claude | --cmd "COMMAND"]
                            Open a named Ptyxis tab (agent, command, or plain shell) that registers itself
 """
@@ -358,6 +359,34 @@ def cmd_new_tab(args):
         sys.exit(2)
     print(f"Opened tab '{name}'")
 
+def cmd_rename(args):
+    from ctl.agent_launch_impl import validate_name, NewTabError
+    try:
+        new = validate_name(args.new_name)
+    except NewTabError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(2)
+    sessions = load_json(REGISTRY_PATH).get("sessions", {})
+    t = args.target.strip()
+    hits = [sid for sid, s in sessions.items() if t in (sid, s.get("name"))]
+    if not hits:
+        hits = [sid for sid, s in sessions.items() if sid.startswith(t) or t.lower() in (s.get("name") or "").lower()]
+    if len(hits) != 1:
+        print(f"Error: '{t}' matches {len(hits)} sessions" + (": " + ", ".join(sessions[h].get("name") or h for h in hits) if hits else ""),
+              file=sys.stderr)
+        sys.exit(2)
+    if any(s.get("name") == new for sid, s in sessions.items() if sid != hits[0]):
+        print(f"Error: a session is already named '{new}'", file=sys.stderr)
+        sys.exit(2)
+    send_control("rename", session_id=hits[0], name=new)
+    time.sleep(0.4)
+    now = load_json(REGISTRY_PATH).get("sessions", {}).get(hits[0], {})
+    if now.get("name") == new:
+        print(f"Renamed to '{new}'")
+    else:
+        print("Error: the hub did not apply the rename (see its log)", file=sys.stderr)
+        sys.exit(1)
+
 def main():
     parser = argparse.ArgumentParser(description="Agent Attention Hub Control CLI")
     sub = parser.add_subparsers(dest="command")
@@ -391,6 +420,10 @@ def main():
     p_spawn.add_argument("--cwd", default=None, help="Working directory")
     p_spawn.add_argument("--cmd", default=None, help="Custom command")
 
+    p_ren = sub.add_parser("rename", help="Rename a session (name stays locked)")
+    p_ren.add_argument("target", help="Session name or id, as shown by `agentctl list`")
+    p_ren.add_argument("new_name", help="New name (max 80 printable characters)")
+
     p_tab = sub.add_parser("new-tab", help="Open a named Ptyxis tab that registers itself with the hub")
     p_tab.add_argument("--name", required=True, help="Tab title and card name (max 80 printable characters)")
     p_tab.add_argument("--cwd", default=None, help="Working directory (default: $HOME)")
@@ -421,6 +454,8 @@ def main():
         cmd_spawn(args)
     elif args.command == "new-tab":
         cmd_new_tab(args)
+    elif args.command == "rename":
+        cmd_rename(args)
     else:
         parser.print_help()
 
