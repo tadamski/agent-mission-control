@@ -7,9 +7,16 @@ Persists atomically to registry.json with POSIX mode 0600.
 import os
 import time
 import json
+import re
 from dataclasses import dataclass, field, asdict
 from typing import Dict, List, Optional
 from . import config
+
+_TAB_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+def is_tab_uuid(value) -> bool:
+    """True only for a canonical lower-case UUID string. Gate for storing or passing a tab uuid anywhere."""
+    return isinstance(value, str) and _TAB_UUID_RE.match(value) is not None
 
 @dataclass
 class WaitItem:
@@ -65,6 +72,8 @@ class SessionRegistry:
         if not name or not name.strip():
             name = session_id if not session_id.isdigit() else (os.path.basename(cwd) if cwd else f"{agent_kind}-{pid}")
         name = name.strip()
+        if not is_tab_uuid(ptyxis_tab):
+            ptyxis_tab = None
 
         if session_id not in self.sessions:
             self.sessions[session_id] = RegisteredSession(
@@ -148,7 +157,11 @@ class SessionRegistry:
                 pid = sdata.get("pid")
                 # Verify process liveness via /proc/<pid>
                 if pid and os.path.exists(f"/proc/{pid}"):
-                    self.sessions[sid] = RegisteredSession(**sdata)
+                    sess = RegisteredSession(**sdata)
+                    # Older hooks stored the cgroup scope uuid here; it is NOT the tab uuid (DECISIONS D1).
+                    if sess.ptyxis_tab and (not is_tab_uuid(sess.ptyxis_tab) or f"ptyxis-spawn-{sess.ptyxis_tab}" in (sess.scope or "")):
+                        sess.ptyxis_tab = None
+                    self.sessions[sid] = sess
                 else:
                     print(f"[Registry] Discarding stale session {sid} (PID {pid} not running)")
             print(f"[Registry] Restored {len(self.sessions)} active sessions from disk")

@@ -1,13 +1,14 @@
 # -*- coding: utf-8 -*-
 """Agent Attention Hub — Ptyxis Terminal Backend Driver.
 
-Presents Ptyxis terminal window on GNOME Wayland via GIO DesktopAppInfo with AppLaunchContext.
-Supports exact tab switching when PTYXIS_TAB UUID action is supported (Ptyxis 52+).
+Exact path (DECISIONS D2): with the REAL tab uuid, ONE argv-list gdbus call to
+org.gtk.Actions.Activate focus-tab-by-uuid. Without a uuid: non-exact app activation (window only).
 """
 import os
+import re
 import subprocess
 from typing import Any, Dict, Optional
-from hub.registry import RegisteredSession
+from hub.registry import RegisteredSession, is_tab_uuid
 from .base import TerminalBackend
 
 class PtyxisBackend(TerminalBackend):
@@ -16,7 +17,7 @@ class PtyxisBackend(TerminalBackend):
 
     @property
     def exact_tab(self) -> bool:
-        # True only if Ptyxis supports focus-tab-by-uuid action (Ptyxis 52+)
+        # Per-session: exact only when focus() was given a valid tab uuid (see hub/jump.py).
         return False
 
     def locate(self, session: RegisteredSession) -> Dict[str, Any]:
@@ -26,7 +27,35 @@ class PtyxisBackend(TerminalBackend):
             "ptyxis_tab": session.ptyxis_tab
         }
 
+    def _focus_tab(self, tab_uuid: str, token: Optional[str]) -> bool:
+        """The single exact-jump call. rc==0 only means the call was delivered: an unknown uuid is a silent no-op."""
+        platform = "{}"
+        if token and re.fullmatch(r"[\w./:@+-]{1,256}", token):
+            platform = f"{{'activation-token': <'{token}'>}}"
+        try:
+            res = subprocess.run([
+                "gdbus", "call", "--session",
+                "--dest", "org.gnome.Ptyxis",
+                "--object-path", "/org/gnome/Ptyxis",
+                "--method", "org.gtk.Actions.Activate",
+                "focus-tab-by-uuid", f"[<'{tab_uuid}'>]", platform
+            ], capture_output=True, timeout=2)
+            return res.returncode == 0
+        except Exception as e:
+            print(f"[PtyxisBackend] focus-tab-by-uuid call failed: {type(e).__name__}")
+            return False
+
     def focus(self, handle: Any, session: RegisteredSession, ctx: Optional[Any] = None) -> bool:
+        tab_uuid = handle.get("ptyxis_tab") if isinstance(handle, dict) else getattr(session, "ptyxis_tab", None)
+        if is_tab_uuid(tab_uuid):
+            token = handle.get("activation_token") if isinstance(handle, dict) else None
+            if not token and ctx:
+                try:
+                    token = ctx.get_startup_notify_id(None, [])
+                except Exception:
+                    token = None
+            return self._focus_tab(tab_uuid, token)
+
         launched = False
 
         # 1. Wayland activation via GIO DesktopAppInfo with launch context
@@ -81,20 +110,6 @@ class PtyxisBackend(TerminalBackend):
             try:
                 res = subprocess.run(["gtk4-launch", "org.gnome.Ptyxis"], capture_output=True, timeout=2)
                 launched = (res.returncode == 0)
-            except Exception:
-                pass
-
-        # 4. If exact PTYXIS_TAB is known (Ptyxis 52+), switch to tab directly via Action
-        tab_uuid = handle.get("ptyxis_tab") if isinstance(handle, dict) else getattr(session, "ptyxis_tab", None)
-        if tab_uuid:
-            try:
-                subprocess.run([
-                    "gdbus", "call", "--session",
-                    "--dest", "org.gnome.Ptyxis",
-                    "--object-path", "/org/gnome/Ptyxis",
-                    "--method", "org.gtk.Actions.Activate",
-                    "focus-tab-by-uuid", f"[<'{tab_uuid}'>]", "{}"
-                ], capture_output=True, timeout=2)
             except Exception:
                 pass
 

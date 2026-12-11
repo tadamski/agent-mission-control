@@ -14,7 +14,9 @@ gi.require_version("Adw", "1")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gtk, Adw, Gdk, GLib
 
+from hub import config as hub_config
 from hub.backends import get_backend
+from hub.registry import is_tab_uuid
 from hub.registry import RegisteredSession
 from .state import HudStateClient, auto_state, auto_caption
 
@@ -22,8 +24,12 @@ DURATION_OPTIONS = [
     ("15m", 15 * 60, "15 min"),
     ("30m", 30 * 60, "30 min"),
     ("1h", 60 * 60, "1 hour"),
-    ("inf", 0, "Indefinite"),
+    ("8h", 8 * 60 * 60, "8 hours"),
+    ("inf", 0, "Until disarmed"),
 ]
+DEFAULT_DURATION_INDEX = next(i for i, d in enumerate(DURATION_OPTIONS) if d[1] == hub_config.AUTO_APPROVE_DEFAULT_SECONDS)
+
+NO_JUMP_REASON = "Tab not identified yet: it is recognised after a command finishes in it while its window is in the background"
 
 class HudWindow(Adw.ApplicationWindow):
     def __init__(self, app, state_client: HudStateClient):
@@ -96,24 +102,20 @@ class HudWindow(Adw.ApplicationWindow):
         auto_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         auto_box.set_valign(Gtk.Align.CENTER)
 
-        auto_label = Gtk.Label(label="Auto-Approve:")
-        auto_label.add_css_class("caption")
-        auto_box.append(auto_label)
-
         self.auto_switch = Gtk.Switch()
         self._syncing_auto = False
         self.auto_switch.connect("state-set", self._on_auto_switch_changed)
         auto_box.append(self.auto_switch)
 
-        self.auto_caption = Gtk.Label(label="OFF")
-        self.auto_caption.add_css_class("caption")
+        self.auto_caption = Gtk.Label(label="Auto OFF")
+        self.auto_caption.add_css_class("heading")
         auto_box.append(self.auto_caption)
 
         # Duration Dropdown
         dropdown_strings = [d[2] for d in DURATION_OPTIONS]
         string_list = Gtk.StringList.new(dropdown_strings)
         self.duration_dropdown = Gtk.DropDown.new(string_list, None)
-        self.duration_dropdown.set_selected(1) # Default 30 min
+        self.duration_dropdown.set_selected(DEFAULT_DURATION_INDEX)  # default 8h
         self.duration_dropdown.connect("notify::selected", self._on_duration_changed)
         auto_box.append(self.duration_dropdown)
 
@@ -259,6 +261,7 @@ class HudWindow(Adw.ApplicationWindow):
 
     def _create_session_row(self, sdata: dict, category: str) -> Adw.ActionRow:
         row = Adw.ActionRow()
+        row.set_use_markup(False)  # subtitles carry the user's command text
         agent_kind = sdata.get("agent_kind") or sdata.get("kind", "agent")
         name = sdata.get("name") or sdata.get("id", "agent")
         cwd = sdata.get("cwd", "")
@@ -296,10 +299,17 @@ class HudWindow(Adw.ApplicationWindow):
         else:
             jump_btn.add_css_class("flat")
 
-        # Button click handler
-        jump_btn.connect("clicked", lambda btn, s=sdata: self._on_jump_clicked(btn, s))
-        row.set_activatable(True)
-        row.connect("activated", lambda r, s=sdata: self._on_jump_clicked(r, s))
+        # Only offer a jump that can land in the right place; otherwise say why not.
+        if sdata.get("x11_win_id") or is_tab_uuid(sdata.get("ptyxis_tab")):
+            jump_btn.connect("clicked", lambda btn, s=sdata: self._on_jump_clicked(btn, s))
+            row.set_activatable(True)
+            row.connect("activated", lambda r, s=sdata: self._on_jump_clicked(r, s))
+        else:
+            jump_btn.set_sensitive(False)
+            jump_btn.set_label("Jump unavailable")
+            jump_btn.set_tooltip_text(NO_JUMP_REASON)
+            sub = row.get_subtitle() or ""
+            row.set_subtitle(f"{sub}\n{NO_JUMP_REASON}" if sub else NO_JUMP_REASON)
 
         row.add_suffix(jump_btn)
         return row
@@ -321,6 +331,7 @@ class HudWindow(Adw.ApplicationWindow):
             ptyxis_tab=sdata.get("ptyxis_tab"),
             scope=sdata.get("scope"),
             kitty_window_id=sdata.get("kitty_window_id"),
+            x11_win_id=sdata.get("x11_win_id"),
             status=sdata.get("status", "WORKING"),
             last_event_ts=float(sdata.get("last_event_ts", 0.0)),
             outstanding_waits=sdata.get("outstanding_waits", {})

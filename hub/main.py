@@ -59,7 +59,7 @@ class HubDaemon:
         jump_to_session(session, activation_token=activation_token)
 
     def handle_toggle_auto(self, enabled: bool):
-        duration = 1800 if enabled else 0
+        duration = config.AUTO_APPROVE_DEFAULT_SECONDS if enabled else 0
         self.policy_mgr.set_auto_approve(enabled, duration_seconds=duration)
         self.state_machine._refresh_ui()
 

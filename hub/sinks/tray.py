@@ -9,6 +9,9 @@ import os
 import subprocess
 from typing import Callable, Optional, Dict
 
+from hub import config
+from hub.policy import format_auto
+
 try:
     import gi
     gi.require_version("Gtk", "3.0")
@@ -49,7 +52,7 @@ class TrayManager:
                 AppIndicator3.IndicatorCategory.APPLICATION_STATUS,
             )
             self.indicator.set_status(AppIndicator3.IndicatorStatus.ACTIVE)
-            self.indicator.set_label("MCH: Active", "agent-hub")
+            self.indicator.set_label("Auto OFF", "agent-hub")
 
             self.menu = Gtk.Menu()
             self._rebuild_menu({})
@@ -104,7 +107,7 @@ class TrayManager:
         self.menu.append(Gtk.SeparatorMenuItem())
 
         # Policy Controls
-        auto_label = f"⚡ Auto-Approve: {'ON (' + str(time_remaining//60) + 'm left)' if auto_active and time_remaining > 0 else ('ON' if auto_active else 'OFF')}"
+        auto_label = f"⚡ {format_auto(auto_active, time_remaining)} (click to {'disarm' if auto_active else f'arm {config.AUTO_APPROVE_DEFAULT_SECONDS // 3600}h'})"
         item_auto = Gtk.MenuItem(label=auto_label)
         item_auto.connect("activate", lambda _: self.on_toggle_auto(not auto_active) if self.on_toggle_auto else None)
         self.menu.append(item_auto)
@@ -144,13 +147,9 @@ class TrayManager:
             parts.append(f"{done_count} ✓")
         if not sound_enabled:
             parts.append("🔇")
-        if auto_active:
-            if time_remaining > 0:
-                parts.append(f"⚡{time_remaining//60}m")
-            else:
-                parts.append("⚡Auto")
+        parts.append(format_auto(auto_active, time_remaining))  # always present, never only an icon
 
-        label_str = " · ".join(parts) if parts else "MCH: Active"
+        label_str = " · ".join(parts)
 
         try:
             self.indicator.set_label(label_str, "agent-hub")

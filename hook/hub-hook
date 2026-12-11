@@ -38,6 +38,7 @@ def resolve_tty(ppid):
             return None
 
 def resolve_scope_and_tab(ppid):
+    """Scope from cgroup. Tab uuid ONLY from PTYXIS_TAB (Ptyxis 52+); the cgroup uuid is not the tab uuid (D1)."""
     scope = None
     tab_uuid = os.environ.get("PTYXIS_TAB")
     for p in (f"/proc/{ppid}/cgroup", "/proc/self/cgroup"):
@@ -46,10 +47,6 @@ def resolve_scope_and_tab(ppid):
                 for line in f:
                     if not scope and ("ptyxis-spawn-" in line or "app.slice" in line or "session" in line):
                         scope = line.strip().split(":")[-1]
-                    if not tab_uuid and "ptyxis-spawn-" in line:
-                        parts = line.strip().split("ptyxis-spawn-")
-                        if len(parts) > 1:
-                            tab_uuid = parts[1].split(".scope")[0]
         except Exception:
             pass
     return scope, tab_uuid

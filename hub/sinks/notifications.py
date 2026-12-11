@@ -115,8 +115,8 @@ class NotificationManager:
             return
 
         notif_id = f"wait:{session_id}"
-        notif = Gio.Notification.new(title)
-        notif.set_body(body)
+        notif = Gio.Notification.new(GLib.markup_escape_text(title))
+        notif.set_body(GLib.markup_escape_text(body))
         notif.set_priority(Gio.NotificationPriority.HIGH)
 
         icon_name = "dialog-password" if wait_type == "permission" else "dialog-question"
@@ -132,8 +132,8 @@ class NotificationManager:
         """Plain informational notification: no default action, no focus-session."""
         if not GIO_AVAILABLE or not self.app:
             return
-        notif = Gio.Notification.new(title)
-        notif.set_body(body)
+        notif = Gio.Notification.new(GLib.markup_escape_text(title))
+        notif.set_body(GLib.markup_escape_text(body))
         notif.set_priority(Gio.NotificationPriority.HIGH)
         notif.set_icon(Gio.ThemedIcon.new("dialog-information"))
         self.app.send_notification(notif_id, notif)

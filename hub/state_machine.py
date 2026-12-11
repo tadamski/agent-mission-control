@@ -49,7 +49,7 @@ class StateMachine:
             action = event_obj.get("action")
             if action == "set_auto":
                 enabled = bool(event_obj.get("enabled", False))
-                duration = int(event_obj.get("duration", 1800)) if enabled else 0
+                duration = int(event_obj.get("duration", config.AUTO_APPROVE_DEFAULT_SECONDS)) if enabled else 0
                 self.policy_mgr.set_auto_approve(enabled, duration_seconds=duration)
             elif action == "set_sound":
                 enabled = bool(event_obj.get("enabled", True))
@@ -238,11 +238,21 @@ class StateMachine:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
-        self.expiry_task = loop.create_task(self._policy_expiry(exp))
+        self.expiry_task = loop.create_task(self._policy_expiry(exp, warn=exp - time.time() > config.AUTO_EXPIRY_WARN_SECONDS))
 
-    async def _policy_expiry(self, exp: float):
+    async def _policy_expiry(self, exp: float, warn: bool = False):
         try:
             # Sleep in bounded chunks against the wall clock (monotonic time stalls during suspend).
+            # `warn`: only when more than the warning window remained at scheduling time -> one notice, never on restart spam.
+            warn_at = exp - config.AUTO_EXPIRY_WARN_SECONDS
+            while warn and time.time() < warn_at:
+                await asyncio.sleep(max(0.0, min(warn_at - time.time(), 30.0)))
+            if warn and self.policy_mgr.policy.get("expires_at") == exp and self.policy_mgr.policy.get("enabled"):
+                self.notif_mgr.post_notice(
+                    "auto-approve-expiring",
+                    f"Auto-approve ends in {config.AUTO_EXPIRY_WARN_SECONDS // 60} minutes",
+                    "Agents will ask for permission again after that. Re-arm in Mission Control (Super+A) or: agentctl auto on --for 8h"
+                )
             while time.time() < exp:
                 await asyncio.sleep(max(0.0, min(exp - time.time(), 30.0)))
             pol = self.policy_mgr.policy

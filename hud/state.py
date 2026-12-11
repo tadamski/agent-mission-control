@@ -16,6 +16,9 @@ gi.require_version("Gio", "2.0")
 gi.require_version("GLib", "2.0")
 from gi.repository import Gio, GLib
 
+from hub import config as hub_config
+from hub.policy import format_auto
+
 XDG_RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
 HUB_RUNTIME_DIR = os.environ.get("AGENT_HUB_DIR") or os.path.join(XDG_RUNTIME_DIR, "agent-hub")
 REGISTRY_PATH = os.path.join(HUB_RUNTIME_DIR, "registry.json")
@@ -30,14 +33,8 @@ def auto_state(policy: dict, now: float) -> tuple:
     return (True, -1) if exp == 0 else (True, math.ceil(exp - now))
 
 def auto_caption(policy: dict, now: float) -> str:
-    """Pure: 'ON · 12 min left' | 'ON · 20 s left' | 'ON · indefinite' | 'OFF · expired' | 'OFF'."""
-    active, left = auto_state(policy, now)
-    if active:
-        if left < 0:
-            return "ON · indefinite"
-        return f"ON · {left} s left" if left < 60 else f"ON · {(left + 59) // 60} min left"
-    exp = float(policy.get("expires_at", 0) or 0)
-    return "OFF · expired" if exp != 0 and now >= exp else "OFF"
+    """Pure: the same always-visible label as the tray ('Auto OFF' | 'Auto ON 7h12m' | ...)."""
+    return format_auto(*auto_state(policy, now))
 
 class HudStateClient:
     def __init__(self, on_change: Optional[Callable[[], None]] = None):
@@ -103,7 +100,7 @@ class HudStateClient:
         except Exception as e:
             print(f"[HudState] Error sending control datagram: {e}")
 
-    def set_auto_approve(self, enabled: bool, duration_seconds: int = 1800):
+    def set_auto_approve(self, enabled: bool, duration_seconds: int = hub_config.AUTO_APPROVE_DEFAULT_SECONDS):
         self.send_control("set_auto", enabled=enabled, duration=duration_seconds)
 
     def set_sound_enabled(self, enabled: bool):

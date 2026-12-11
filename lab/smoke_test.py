@@ -447,12 +447,13 @@ async def test_suite():
         assert auto_state({"enabled": True, "expires_at": now}, now) == (False, 0), "expiry boundary is inclusive, like the hook"
         assert auto_state({"enabled": False, "expires_at": 0}, now) == (False, 0)
         assert auto_state({"enabled": False, "expires_at": now + 720}, now) == (False, 0)
-        assert auto_caption({"enabled": True, "expires_at": now + 720}, now) == "ON · 12 min left"
-        assert auto_caption({"enabled": True, "expires_at": now + 20}, now) == "ON · 20 s left"
-        assert auto_caption({"enabled": True, "expires_at": 0}, now) == "ON · indefinite"
-        assert auto_caption({"enabled": True, "expires_at": now - 5}, now) == "OFF · expired"
-        assert auto_caption({"enabled": False, "expires_at": now - 5}, now) == "OFF · expired"
-        assert auto_caption({"enabled": False, "expires_at": 0}, now) == "OFF"
+        assert auto_caption({"enabled": True, "expires_at": now + 720}, now) == "Auto ON 12m"
+        assert auto_caption({"enabled": True, "expires_at": now + 20}, now) == "Auto ON 20s"
+        assert auto_caption({"enabled": True, "expires_at": now + 7 * 3600 + 12 * 60}, now) == "Auto ON 7h12m"
+        assert auto_caption({"enabled": True, "expires_at": 0}, now) == "Auto ON (no expiry)"
+        assert auto_caption({"enabled": True, "expires_at": now - 5}, now) == "Auto OFF"
+        assert auto_caption({"enabled": False, "expires_at": now - 5}, now) == "Auto OFF"
+        assert auto_caption({"enabled": False, "expires_at": 0}, now) == "Auto OFF"
 
         assert notif_mgr.notices == [], f"Unexpected earlier notices: {notif_mgr.notices}"
         hud_client.set_auto_approve(True, 2)

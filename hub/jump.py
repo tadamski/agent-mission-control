@@ -4,7 +4,7 @@
 Delegates exact window raising to X11Backend (xdotool), with fallbacks to Kitty/Ptyxis.
 """
 from typing import Optional, Any
-from hub.registry import RegisteredSession
+from hub.registry import RegisteredSession, is_tab_uuid
 from hub.backends import get_backend, TerminalBackend
 from hub.backends.x11 import X11Backend
 from hub.backends.kitty import KittyBackend
@@ -22,12 +22,16 @@ def jump_to_session(session: RegisteredSession,
         drv = backend
     elif getattr(session, "x11_win_id", None):
         drv = X11Backend()
+    elif is_tab_uuid(getattr(session, "ptyxis_tab", None)):
+        drv = PtyxisBackend()  # exact: focus-tab-by-uuid
     elif getattr(session, "kitty_window_id", None):
         drv = KittyBackend()
     else:
         drv = get_backend()
 
     handle = drv.locate(session)
+    if activation_token and isinstance(handle, dict):
+        handle["activation_token"] = activation_token
     success = drv.focus(handle, session, ctx=ctx)
 
     # Fallback to X11 if handle wasn't found initially
@@ -46,8 +50,16 @@ def jump_to_session(session: RegisteredSession,
         if success:
             drv = fallback
 
-    if success:
-        print(f"[Jump] Successfully focused session {session.id} (PID: {session.pid}) via backend '{drv.name}' (exact: {drv.exact_tab})")
+    who = f"{session.name} (PID {session.pid})"
+    if not success:
+        print(f"[Jump] FAILED for {who}: no backend could focus it (last tried '{drv.name}')")
+    elif drv.name == "ptyxis" and is_tab_uuid(session.ptyxis_tab):
+        print(f"[Jump] {who}: focus-tab-by-uuid sent for tab {session.ptyxis_tab[:8]}; delivery not observable here, "
+              f"an unknown tab uuid is a silent no-op")
+    elif drv.name == "ptyxis":
+        print(f"[Jump] {who}: Ptyxis app activated; tab NOT focused (no tab uuid known)")
+    elif drv.name == "x11" and getattr(session, "x11_win_id", None):
+        print(f"[Jump] {who}: window {session.x11_win_id} raised via x11 (exact window)")
     else:
-        print(f"[Jump] Failed to focus session {session.id} via backend '{drv.name}'")
+        print(f"[Jump] {who}: '{drv.name}' raised its window; the specific tab is NOT focused")
     return success

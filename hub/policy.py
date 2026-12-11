@@ -7,8 +7,25 @@ Writes atomically to policy.json with mode 0600.
 import os
 import time
 import json
+import math
 from typing import Optional, List, Dict, Callable
 from hub import config
+
+def format_auto(active: bool, remaining: int) -> str:
+    """Pure, shared by tray and HUD: 'Auto OFF' | 'Auto ON 7h12m' | 'Auto ON 42m' | 'Auto ON 20s' | 'Auto ON (no expiry)'.
+
+    remaining: seconds left; <0 = no expiry. Never blank.
+    """
+    if not active:
+        return "Auto OFF"
+    if remaining < 0:
+        return "Auto ON (no expiry)"
+    if remaining < 60:
+        return f"Auto ON {max(1, remaining)}s"
+    minutes = (remaining + 59) // 60
+    if minutes < 60:
+        return f"Auto ON {minutes}m"
+    return f"Auto ON {minutes // 60}h{minutes % 60:02d}m"
 
 class PolicyManager:
     def __init__(self):
@@ -26,7 +43,7 @@ class PolicyManager:
         }
         self.load_from_disk()
 
-    def set_auto_approve(self, enabled: bool, duration_seconds: int = 1800,
+    def set_auto_approve(self, enabled: bool, duration_seconds: int = config.AUTO_APPROVE_DEFAULT_SECONDS,
                          scope: str = "global", target: Optional[str] = None):
         self.policy["enabled"] = enabled
         self.policy["scope"] = scope
@@ -60,7 +77,7 @@ class PolicyManager:
         if not self.is_active():
             return 0
         exp = self.policy.get("expires_at", 0)
-        return max(0, int(exp - time.time())) if exp > 0 else -1 # -1 = indefinite
+        return max(1, math.ceil(exp - time.time())) if exp > 0 else -1 # -1 = indefinite
 
     def record_audit(self, session_id: str, tool_name: str, summary: str):
         entry = {

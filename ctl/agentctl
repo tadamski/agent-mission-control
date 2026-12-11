@@ -6,7 +6,7 @@ Commands:
   status                   Show Hub status and summary
   trace [-n N]             Show last N hook decisions (read-only, default 40)
   list                     List all registered sessions and wait queues
-  auto on|off [--for 30m]  Toggle auto-approve mode
+  auto on|off [--for 8h]  Toggle auto-approve mode (default 8h; --for 0 = until disarmed)
   doctor                   Read-only health check (socket, desktop entry, unmonitored agent processes)
   mark <name> [--group G]  Register a manual terminal pane
 """
@@ -19,6 +19,9 @@ import time
 import json
 import socket
 import argparse
+
+from hub import config
+from hub.registry import is_tab_uuid
 
 XDG_RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
 HUB_RUNTIME_DIR = os.environ.get("AGENT_HUB_DIR") or os.path.join(XDG_RUNTIME_DIR, "agent-hub")
@@ -90,8 +93,8 @@ def cmd_status(args):
     exp = pol.get("expires_at", 0)
     rem = max(0, int(exp - time.time())) if exp > 0 else -1
     auto_str = "OFF"
-    if auto_enabled:
-        auto_str = f"ON (expires in {rem//60}m {rem%60}s)" if rem > 0 else "ON (indefinite)"
+    if auto_enabled and (exp == 0 or rem > 0):
+        auto_str = f"ON (expires in {rem//60}m {rem%60}s)" if rem > 0 else "ON (until disarmed)"
     print(f"Auto-Approve: {auto_str}")
     sound_on = pol.get("sound_enabled", True)
     print(f"Sound Alerts: {'ON 🔔' if sound_on else 'MUTED 🔇'}")
@@ -103,13 +106,20 @@ def cmd_list(args):
         print("No active sessions registered.")
         return
 
-    print(f"{'PID':<8} {'KIND':<8} {'STATUS':<12} {'NAME':<24} {'SUMMARY / WAITING FOR'}")
-    print("-" * 80)
+    print(f"{'NAME':<28} {'ID':<12} {'PID':<8} {'KIND':<8} {'STATUS':<10} {'JUMP':<5} {'SUMMARY / WAITING FOR'}")
+    print("-" * 100)
     for sid, s in sessions.items():
         pid = s.get("pid", 0)
         kind = s.get("agent_kind") or s.get("kind", "agent")
         st = s.get("status", "WORKING")
-        name = s.get("name", sid[:12])
+        name = s.get("name") or sid
+        sid12 = sid[:12]
+        if s.get("x11_win_id"):
+            jump = "x11"
+        elif is_tab_uuid(s.get("ptyxis_tab")):
+            jump = "tab"
+        else:
+            jump = "no"
         waits = s.get("outstanding_waits", {})
 
         summary = ""
@@ -123,22 +133,32 @@ def cmd_list(args):
         if not summary and st in ("TURN_DONE", "IDLE"):
             summary = "Turn finished"
 
-        print(f"{pid:<8} {kind:<8} {st:<12} {name[:22]:<24} {summary[:40]}")
+        print(f"{name[:27]:<28} {sid12:<12} {pid:<8} {kind[:8]:<8} {st:<10} {jump:<5} {summary[:40]}")
 
 def cmd_auto(args):
     if args.action == "on":
-        duration = 1800
+        duration = config.AUTO_APPROVE_DEFAULT_SECONDS
         if args.duration:
             d_str = args.duration.lower()
-            if d_str.endswith("m"):
-                duration = int(d_str[:-1]) * 60
-            elif d_str.endswith("h"):
-                duration = int(d_str[:-1]) * 3600
-            elif d_str.isdigit():
-                duration = int(d_str)
+            try:
+                if d_str.endswith("m"):
+                    duration = int(d_str[:-1]) * 60
+                elif d_str.endswith("h"):
+                    duration = int(d_str[:-1]) * 3600
+                else:
+                    duration = int(d_str)
+            except ValueError:
+                print(f"Error: bad --for value '{args.duration}' (use e.g. 30m, 8h, 0 = until disarmed)", file=sys.stderr)
+                sys.exit(2)
+            if duration < 0:
+                print("Error: --for must be >= 0", file=sys.stderr)
+                sys.exit(2)
 
         send_control("set_auto", enabled=True, duration=duration)
-        print(f"Auto-approve enable requested for {duration // 60} minutes.")
+        if duration == 0:
+            print("Auto-approve enable requested UNTIL DISARMED (no expiry).")
+        else:
+            print(f"Auto-approve enable requested for {duration // 3600}h{duration % 3600 // 60:02d}m.")
     elif args.action == "off":
         send_control("set_auto", enabled=False)
         print("Auto-approve disable requested.")
@@ -286,7 +306,7 @@ def cmd_jump(args):
     session = reg.sessions.get(target)
     if not session:
         for s in reg.sessions.values():
-            if str(s.pid) == target or target.lower() in (s.name or "").lower():
+            if str(s.pid) == target or s.id.startswith(target) or target.lower() in (s.name or "").lower():
                 session = s
                 break
 
@@ -321,7 +341,8 @@ def main():
 
     p_auto = sub.add_parser("auto", help="Toggle auto-approve")
     p_auto.add_argument("action", choices=["on", "off"], help="Enable or disable auto-approve")
-    p_auto.add_argument("--for", dest="duration", default="30m", help="Duration (e.g. 30m, 1h)")
+    p_auto.add_argument("--for", dest="duration", default=None,
+                        help="Duration (e.g. 30m, 8h; default 8h; 0 = until disarmed)")
 
     p_sound = sub.add_parser("sound", help="Toggle sound alerts (ring)")
     p_sound.add_argument("action", choices=["on", "off"], help="Enable (on) or mute (off) sound alerts")
@@ -331,7 +352,7 @@ def main():
     p_mark.add_argument("--group", help="Optional group tag")
 
     p_jump = sub.add_parser("jump", help="Focus/redirect to a terminal session")
-    p_jump.add_argument("target", help="Session ID, PID, or name prefix")
+    p_jump.add_argument("target", help="Session name, ID (or its prefix) or PID, as shown by `agentctl list`")
 
     p_spawn = sub.add_parser("spawn", help="Spawn agent in dedicated X11 window with hygiene")
     p_spawn.add_argument("name", nargs="?", default=None, help="Distinctive session name")

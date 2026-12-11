@@ -4,6 +4,7 @@ import os
 import sys
 import time
 import json
+import shlex
 import socket
 import subprocess
 
@@ -71,20 +72,17 @@ def launch_session(name: str = None, agent: str = "bob", cwd: str = None, comman
     name = name.strip()
 
     title = f"agent:{name}"
-    cmd = command or agent
+    cmd = command or shlex.quote(agent)
 
-    wrapper_cmd = (
-        f"export AGENT_HUB_SESSION='{name}'; "
-        f"export AGENT_HUB_TITLE='{title}'; "
-        f"cd '{cwd}'; "
-        f"{cmd}; "
-        f"exec bash"
-    )
+    # Constant script text: name and cwd travel via the environment / `-d`, never interpolated into a shell string.
+    # (`command` is the caller's explicit shell command and is passed as data in AGENT_HUB_CMD.)
+    wrapper_cmd = 'eval "$AGENT_HUB_CMD"; exec bash'
 
     env = os.environ.copy()
     env["GDK_BACKEND"] = "x11"
     env["AGENT_HUB_SESSION"] = name
     env["AGENT_HUB_TITLE"] = title
+    env["AGENT_HUB_CMD"] = cmd
 
     print(f"[Launcher] Starting {agent} in dedicated window '{title}' (CWD: {cwd})...")
     proc = subprocess.Popen(
