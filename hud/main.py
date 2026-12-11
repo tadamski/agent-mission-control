@@ -19,9 +19,40 @@ from hud.state import HudStateClient
 from hud.window import HudWindow
 
 CUSTOM_CSS = b"""
-.accent {
-    border-left: 4px solid var(--accent-bg-color, #3584e4);
-    background-color: alpha(var(--accent-bg-color, #3584e4), 0.05);
+.spatial-card {
+    background-color: alpha(@card_bg_color, 0.95);
+    border-radius: 12px;
+    border: 2px solid alpha(@borders, 0.4);
+    padding: 12px;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
+    cursor: grab;
+    transition: box-shadow 120ms ease, border-color 120ms ease;
+}
+.spatial-card:hover {
+    border-color: alpha(var(--accent-bg-color, #3584e4), 0.7);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+}
+.card-dragging {
+    cursor: grabbing;
+    opacity: 0.92;
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.4);
+    border-color: var(--accent-bg-color, #3584e4);
+}
+.card-waiting {
+    border-color: #e01b24;
+    background-color: alpha(#e01b24, 0.08);
+}
+.card-working {
+    border-color: #3584e4;
+    background-color: alpha(#3584e4, 0.05);
+}
+.card-done {
+    border-color: alpha(#26a269, 0.7);
+    background-color: alpha(#26a269, 0.04);
+}
+.dim-caption {
+    font-size: 0.82em;
+    opacity: 0.75;
 }
 """
 

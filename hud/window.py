@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
 """Agent Attention Hub — Mission Control HUD Window (GTK4 / Libadwaita).
 
-Renders categorized session cards (Attention Required, Working, Done/Idle),
-manages auto-approval / sound policies, and invokes pluggable terminal focus with GDK launch context.
+Freeform 2D Spatial Canvas with draggable session cards, persistent coordinates,
+live state styling, and 1-click native tab jumping.
 """
 import os
 import time
-from typing import Dict, Any, List
+import math
+from typing import Dict, Any, List, Optional, Tuple
 
 import gi
 gi.require_version("Gtk", "4.0")
@@ -19,6 +20,7 @@ from hub.backends import get_backend
 from hub.registry import is_tab_uuid
 from hub.registry import RegisteredSession
 from .state import HudStateClient, auto_state, auto_caption
+from .canvas_store import CanvasStore, CARD_WIDTH, CARD_HEIGHT, CARD_MARGIN_X, CARD_MARGIN_Y
 
 DURATION_OPTIONS = [
     ("15m", 15 * 60, "15 min"),
@@ -31,12 +33,183 @@ DEFAULT_DURATION_INDEX = next(i for i, d in enumerate(DURATION_OPTIONS) if d[1] 
 
 NO_JUMP_REASON = "Tab not identified yet: it is recognised after a command finishes in it while its window is in the background"
 
+class SpatialCardWidget(Gtk.Box):
+    def __init__(self, session_name: str, sdata: dict, on_jump_cb, on_rename_cb):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.session_name = session_name
+        self.sdata = sdata
+        self.on_jump_cb = on_jump_cb
+        self.on_rename_cb = on_rename_cb
+
+        self.set_size_request(CARD_WIDTH, CARD_HEIGHT)
+        self.add_css_class("spatial-card")
+
+        self._current_x = 0
+        self._current_y = 0
+
+        self._build_ui()
+        self.update_data(sdata)
+
+    def _build_ui(self):
+        # Header Row
+        header_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.append(header_box)
+
+        # State Indicator
+        self.indicator_bin = Gtk.Box()
+        self.indicator_bin.set_can_target(False)
+        header_box.append(self.indicator_bin)
+
+        # Session Name Label
+        self.title_label = Gtk.Label()
+        self.title_label.set_halign(Gtk.Align.START)
+        self.title_label.set_hexpand(True)
+        self.title_label.set_ellipsize(3) # PANGO_ELLIPSIZE_END
+        self.title_label.add_css_class("heading")
+        self.title_label.set_can_target(False)
+        header_box.append(self.title_label)
+
+        # Agent Kind Badge
+        self.kind_label = Gtk.Label()
+        self.kind_label.add_css_class("dim-caption")
+        self.kind_label.set_can_target(False)
+        header_box.append(self.kind_label)
+
+        # Rename Button
+        self.rename_btn = Gtk.Button.new_from_icon_name("document-edit-symbolic")
+        self.rename_btn.add_css_class("flat")
+        self.rename_btn.set_tooltip_text("Rename session")
+        self.rename_btn.connect("clicked", lambda b: self.on_rename_cb(b, self.sdata))
+        header_box.append(self.rename_btn)
+
+        # Summary / Status Subtitle
+        self.summary_label = Gtk.Label()
+        self.summary_label.set_halign(Gtk.Align.START)
+        self.summary_label.set_valign(Gtk.Align.START)
+        self.summary_label.set_vexpand(True)
+        self.summary_label.set_wrap(True)
+        self.summary_label.set_max_width_chars(32)
+        self.summary_label.set_lines(2)
+        self.summary_label.set_ellipsize(3)
+        self.summary_label.add_css_class("dim-caption")
+        self.summary_label.set_can_target(False)
+        self.append(self.summary_label)
+
+        # Bottom Row
+        bottom_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        bottom_box.set_valign(Gtk.Align.END)
+        self.append(bottom_box)
+
+        # Folder / CWD label
+        self.folder_label = Gtk.Label()
+        self.folder_label.set_halign(Gtk.Align.START)
+        self.folder_label.set_hexpand(True)
+        self.folder_label.set_ellipsize(3)
+        self.folder_label.add_css_class("dim-caption")
+        self.folder_label.set_can_target(False)
+        bottom_box.append(self.folder_label)
+
+        # Jump Button
+        self.jump_btn = Gtk.Button(label="Jump to Tab →")
+        self.jump_btn.set_valign(Gtk.Align.CENTER)
+        self.jump_btn.connect("clicked", lambda b: self.on_jump_cb(b, self.sdata))
+        bottom_box.append(self.jump_btn)
+
+    def update_data(self, sdata: dict):
+        self.sdata = sdata
+        name = sdata.get("name") or sdata.get("id", "agent")
+        self.session_name = name
+        agent_kind = sdata.get("agent_kind") or sdata.get("kind", "agent")
+        cwd = sdata.get("cwd", "")
+        summary_text = sdata.get("summary") or ""
+
+        self.title_label.set_text(name)
+        self.kind_label.set_text(f"[{agent_kind.upper()}]")
+        self.folder_label.set_text(f"📁 {os.path.basename(cwd)}" if cwd else "")
+
+        # Categorize state
+        waits_count = sum(len(v) for v in sdata.get("outstanding_waits", {}).values())
+        status = sdata.get("status", "WORKING")
+
+        if status == "WAITING" or waits_count > 0:
+            category = "waiting"
+        elif status in ("TURN_DONE", "IDLE"):
+            category = "done"
+        else:
+            category = "working"
+
+        # Update CSS classes
+        for cls in ("card-waiting", "card-working", "card-done"):
+            self.remove_css_class(cls)
+        self.add_css_class(f"card-{category}")
+
+        # Update Indicator Icon
+        while child := self.indicator_bin.get_first_child():
+            self.indicator_bin.remove(child)
+
+        if category == "working":
+            spinner = Gtk.Spinner()
+            spinner.start()
+            self.indicator_bin.append(spinner)
+        else:
+            icon_name = ("dialog-warning-symbolic" if category == "waiting"
+                         else "dialog-error-symbolic" if summary_text.startswith("failed")
+                         else "emblem-ok-symbolic")
+            img = Gtk.Image.new_from_icon_name(icon_name)
+            self.indicator_bin.append(img)
+
+        # Extract Subtitle
+        summary = ""
+        waits = sdata.get("outstanding_waits", {})
+        for k, items in waits.items():
+            for item in items:
+                wtype = item.get("wait_type", "action")
+                wsum = item.get("summary", "")
+                summary = f"⚠️ [{wtype.upper()}] {wsum}"
+                break
+            if summary:
+                break
+
+        if not summary and summary_text and sdata.get("kind", "agent") != "agent":
+            summary = summary_text
+
+        if summary:
+            self.summary_label.set_text(summary)
+        else:
+            if category == "working":
+                self.summary_label.set_text("Working...")
+            elif category == "done":
+                self.summary_label.set_text("Turn completed / Idle")
+
+        # Jump Button configuration
+        if category == "waiting":
+            self.jump_btn.add_css_class("suggested-action")
+            self.jump_btn.remove_css_class("flat")
+        else:
+            self.jump_btn.add_css_class("flat")
+            self.jump_btn.remove_css_class("suggested-action")
+
+        has_jump_target = bool(sdata.get("x11_win_id") or is_tab_uuid(sdata.get("ptyxis_tab")))
+        if has_jump_target:
+            self.jump_btn.set_sensitive(True)
+            self.jump_btn.set_label("Jump to Tab →")
+            self.jump_btn.set_tooltip_text("Activate Ptyxis tab")
+        else:
+            self.jump_btn.set_sensitive(False)
+            self.jump_btn.set_label("Jump unavailable")
+            self.jump_btn.set_tooltip_text(NO_JUMP_REASON)
+
+
 class HudWindow(Adw.ApplicationWindow):
     def __init__(self, app, state_client: HudStateClient):
         super().__init__(application=app, title="Agent Mission Control")
         self.state_client = state_client
         self.backend = get_backend()
-        self.set_default_size(720, 600)
+        self.canvas_store = CanvasStore()
+        self.card_widgets: Dict[str, SpatialCardWidget] = {}
+        self._dragging_name: Optional[str] = None
+
+        self.set_default_size(960, 700)
 
         # Setup Toast Overlay
         self.toast_overlay = Adw.ToastOverlay()
@@ -52,18 +225,19 @@ class HudWindow(Adw.ApplicationWindow):
 
         self._build_header_controls()
 
-        # Scrolled Content Area
-        scrolled = Gtk.ScrolledWindow()
-        scrolled.set_vexpand(True)
-        scrolled.set_hexpand(True)
-        main_box.append(scrolled)
+        # Scrolled Canvas Area
+        self.scrolled = Gtk.ScrolledWindow()
+        self.scrolled.set_vexpand(True)
+        self.scrolled.set_hexpand(True)
+        self.scrolled.set_kinetic_scrolling(False)  # Let canvas handle freeform pointer drag
+        main_box.append(self.scrolled)
 
-        self.cards_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
-        self.cards_container.set_margin_top(18)
-        self.cards_container.set_margin_bottom(18)
-        self.cards_container.set_margin_start(18)
-        self.cards_container.set_margin_end(18)
-        scrolled.set_child(self.cards_container)
+        # Gtk.Fixed 2D Canvas
+        self.canvas = Gtk.Fixed()
+        self.scrolled.set_child(self.canvas)
+
+        # Attach Unified Canvas Drag Controller (stationary parent space = zero jitter)
+        self._setup_canvas_drag()
 
         # Setup Ctrl+N Shortcut
         shortcut_ctrl = Gtk.ShortcutController()
@@ -121,6 +295,66 @@ class HudWindow(Adw.ApplicationWindow):
 
         self.header_bar.pack_end(auto_box)
 
+    def _setup_canvas_drag(self):
+        self._drag_target: Optional[SpatialCardWidget] = None
+        self._drag_start_card_x: int = 0
+        self._drag_start_card_y: int = 0
+        self._drag_claimed: bool = False
+
+        drag = Gtk.GestureDrag()
+
+        def on_drag_begin(gesture, start_x, start_y):
+            self._drag_target = None
+            self._drag_claimed = False
+            # Hit-test cards in reverse order (topmost first)
+            for card in reversed(list(self.card_widgets.values())):
+                cx = card._current_x
+                cy = card._current_y
+                if cx <= start_x <= cx + CARD_WIDTH and cy <= start_y <= cy + CARD_HEIGHT:
+                    self._drag_target = card
+                    self._drag_start_card_x = cx
+                    self._drag_start_card_y = cy
+                    break
+
+        def on_drag_update(gesture, offset_x, offset_y):
+            if not self._drag_target:
+                return
+
+            if not self._drag_claimed:
+                dist = math.hypot(offset_x, offset_y)
+                if dist >= 4.0:
+                    gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                    self._drag_claimed = True
+                    self._dragging_name = self._drag_target.session_name
+                    self._drag_target.add_css_class("card-dragging")
+
+            if self._drag_claimed:
+                new_x = max(0, int(self._drag_start_card_x + offset_x))
+                new_y = max(0, int(self._drag_start_card_y + offset_y))
+                if new_x != self._drag_target._current_x or new_y != self._drag_target._current_y:
+                    self.canvas.move(self._drag_target, new_x, new_y)
+                    self._drag_target._current_x = new_x
+                    self._drag_target._current_y = new_y
+
+        def on_drag_end(gesture, offset_x, offset_y):
+            if self._drag_target:
+                self._drag_target.remove_css_class("card-dragging")
+                if self._drag_claimed:
+                    self.canvas_store.save_position(
+                        self._drag_target.session_name,
+                        self._drag_target._current_x,
+                        self._drag_target._current_y
+                    )
+                    self._recompute_canvas_size()
+            self._drag_target = None
+            self._dragging_name = None
+            self._drag_claimed = False
+
+        drag.connect("drag-begin", on_drag_begin)
+        drag.connect("drag-update", on_drag_update)
+        drag.connect("drag-end", on_drag_end)
+        self.canvas.add_controller(drag)
+
     def _on_new_session_clicked(self, btn):
         from ctl.agent_launch_impl import (new_tab, known_agents, validate_name, name_in_use, NewTabError)
         agents = known_agents()
@@ -139,64 +373,58 @@ class HudWindow(Adw.ApplicationWindow):
         type_dd = Gtk.DropDown.new(Gtk.StringList.new(types), None)
         cmd_entry = Gtk.Entry(placeholder_text="Command, e.g. sleep 30; false")
         cmd_entry.set_visible(False)
-        cwd_entry = Gtk.Entry(placeholder_text="Working directory (default: your home)")
-        err = Gtk.Label(xalign=0)
-        err.add_css_class("error")
-        for w in (name_entry, type_dd, cmd_entry, cwd_entry, err):
-            box.append(w)
+        cmd_entry.set_activates_default(True)
+
+        def on_type_changed(dd, param):
+            chosen = types[dd.get_selected()]
+            cmd_entry.set_visible(chosen == "Command")
+
+        type_dd.connect("notify::selected", on_type_changed)
+
+        box.append(name_entry)
+        box.append(type_dd)
+        box.append(cmd_entry)
         dlg.set_extra_child(box)
-
-        def selected_type():
-            i = type_dd.get_selected()
-            return ("agent", agents[i]) if i < len(agents) else (("command", None) if types[i] == "Command" else ("shell", None))
-
-        def check(*_):
-            kind, _agent = selected_type()
-            cmd_entry.set_visible(kind == "command")
-            problem = None
-            if name_entry.get_text().strip():
-                try:
-                    if name_in_use(validate_name(name_entry.get_text())):
-                        problem = "A live session already has this name"
-                except NewTabError as e:
-                    problem = str(e)
-            if not problem and kind == "command" and cmd_entry.get_text().strip() == "" and cmd_entry.get_text() != "":
-                problem = "Command must not be blank"
-            cwd = cwd_entry.get_text().strip()
-            if not problem and cwd and not os.path.isdir(os.path.expanduser(cwd)):
-                problem = "Working directory does not exist"
-            err.set_text(problem or "")
-            ok = bool(name_entry.get_text().strip()) and not problem and (kind != "command" or bool(cmd_entry.get_text().strip()))
-            dlg.set_response_enabled("start", ok)
-
-        for w in (name_entry, cmd_entry, cwd_entry):
-            w.connect("changed", check)
-        type_dd.connect("notify::selected", check)
-        check()
 
         def on_response(dialog, response_id):
             if response_id != "start":
                 return
-            kind, agent = selected_type()
+            raw_name = name_entry.get_text()
             try:
-                name = new_tab(name_entry.get_text(), cwd=cwd_entry.get_text().strip() or None,
-                               agent=agent if kind == "agent" else None,
-                               command=cmd_entry.get_text() if kind == "command" else None)
+                name = validate_name(raw_name)
+            except NewTabError as e:
+                self.show_toast(f"Not created: {e}")
+                return
+            if name_in_use(name):
+                self.show_toast(f"Not created: a session named '{name}' is already active")
+                return
+
+            chosen = types[type_dd.get_selected()]
+            if chosen == "Command":
+                agent = "manual"
+                cmd = cmd_entry.get_text().strip()
+                if not cmd:
+                    self.show_toast("Not created: command cannot be empty")
+                    return
+            elif chosen == "Shell":
+                agent = "manual"
+                cmd = None
+            else:
+                agent = chosen.split("Agent: ", 1)[1]
+                cmd = None
+
+            try:
+                new_tab(name=name, agent=agent, command=cmd)
+                self.show_toast(f"Opened tab '{name}'")
             except NewTabError as e:
                 self.show_toast(f"Could not open tab: {e}")
-                return
-            self.show_toast(f"Opened tab '{name}'")
-            # Ptyxis just took focus. Bring the HUD back so the Ptyxis window is unfocused (its tab uuid is then
-            # announced); is_active() is the compositor-reported focus of OUR window, so it is observable.
-            self.present()
-            GLib.timeout_add(800, lambda: print(f"[HUD] present() after new-tab: is_active={self.is_active()}", flush=True) or False)
 
         dlg.connect("response", on_response)
         dlg.present(self)
 
     def _on_rename_clicked(self, btn, sdata: dict):
         from ctl.agent_launch_impl import validate_name, NewTabError
-        sid = sdata.get("id", "")
+        sid = sdata.get("id") or sdata.get("name")
         dlg = Adw.AlertDialog(heading="Rename Session", body="The name is kept; automatic names will not replace it.")
         dlg.add_response("cancel", "Cancel")
         dlg.add_response("rename", "Rename")
@@ -232,7 +460,7 @@ class HudWindow(Adw.ApplicationWindow):
         self.show_toast(f"Sound alerts: {'Enabled 🔔' if new_sound else 'Muted 🔇'}")
 
     def _on_auto_switch_changed(self, switch, state):
-        if self._syncing_auto:  # programmatic update from policy.json: never echo a control datagram
+        if self._syncing_auto:
             return False
         duration_idx = self.duration_dropdown.get_selected()
         duration_secs = DURATION_OPTIONS[duration_idx][1] if state else 0
@@ -254,7 +482,6 @@ class HudWindow(Adw.ApplicationWindow):
         self.toast_overlay.add_toast(toast)
 
     def _update_auto_ui(self):
-        # Switch + caption derive from expires_at, exactly as the hook judges it (never from `enabled` alone)
         pol = self.state_client.policy
         now = time.time()
         auto_on, _ = auto_state(pol, now)
@@ -270,6 +497,16 @@ class HudWindow(Adw.ApplicationWindow):
         self._update_auto_ui()
         return GLib.SOURCE_CONTINUE
 
+    def _recompute_canvas_size(self):
+        max_x = 0
+        max_y = 0
+        for card in self.card_widgets.values():
+            max_x = max(max_x, card._current_x + CARD_WIDTH)
+            max_y = max(max_y, card._current_y + CARD_HEIGHT)
+        req_w = max(1920, max_x + 120)
+        req_h = max(1080, max_y + 120)
+        self.canvas.set_size_request(req_w, req_h)
+
     def refresh_ui(self):
         # Update Header controls state from policy
         pol = self.state_client.policy
@@ -278,164 +515,64 @@ class HudWindow(Adw.ApplicationWindow):
 
         self._update_auto_ui()
 
-        # Clear existing cards
-        while child := self.cards_container.get_first_child():
-            self.cards_container.remove(child)
-
         sessions_dict = self.state_client.sessions
-        if not sessions_dict:
-            empty_page = Adw.StatusPage()
-            empty_page.set_icon_name("utilities-terminal-symbolic")
-            empty_page.set_title("No Active Sessions")
-            empty_page.set_description("Start a Bob or Claude agent in any terminal to monitor it here.")
-            self.cards_container.append(empty_page)
-            return
-
-        # Categorize sessions
-        waiting_sessions = []
-        working_sessions = []
-        done_sessions = []
+        live_names = set()
+        existing_placed = {c.session_name: (c._current_x, c._current_y) for c in self.card_widgets.values()}
 
         for sid, s in sessions_dict.items():
-            waits_count = sum(len(v) for v in s.get("outstanding_waits", {}).values())
-            status = s.get("status", "WORKING")
-            if status == "WAITING" or waits_count > 0:
-                waiting_sessions.append(s)
-            elif status in ("TURN_DONE", "IDLE"):
-                done_sessions.append(s)
+            name = s.get("name") or s.get("id", "agent")
+            live_names.add(name)
+
+            if name in self.card_widgets:
+                card = self.card_widgets[name]
+                if name != self._dragging_name:
+                    card.update_data(s)
             else:
-                working_sessions.append(s)
+                # Create and place new card
+                card = SpatialCardWidget(
+                    session_name=name,
+                    sdata=s,
+                    on_jump_cb=self._on_jump_clicked,
+                    on_rename_cb=self._on_rename_clicked
+                )
+                pos = self.canvas_store.allocate_slot_for_session(name, existing_placed)
+                card._current_x = pos[0]
+                card._current_y = pos[1]
+                existing_placed[name] = pos
 
-        # Render Sections
-        if waiting_sessions:
-            grp = Adw.PreferencesGroup(title=f"Attention Required ({len(waiting_sessions)})")
-            grp.set_description("Agents waiting for permission or input")
-            for s in waiting_sessions:
-                grp.add(self._create_session_row(s, category="waiting"))
-            self.cards_container.append(grp)
+                self.canvas.put(card, pos[0], pos[1])
+                self.card_widgets[name] = card
 
-        if working_sessions:
-            grp = Adw.PreferencesGroup(title=f"Working ({len(working_sessions)})")
-            grp.set_description("Agents executing tool batches or thinking")
-            for s in working_sessions:
-                grp.add(self._create_session_row(s, category="working"))
-            self.cards_container.append(grp)
+        # Remove cards for dead sessions (unless currently dragging)
+        for dead_name in list(self.card_widgets.keys()):
+            if dead_name not in live_names and dead_name != self._dragging_name:
+                card = self.card_widgets.pop(dead_name)
+                self.canvas.remove(card)
 
-        if done_sessions:
-            grp = Adw.PreferencesGroup(title=f"Done / Idle ({len(done_sessions)})")
-            grp.set_description("Completed turns or waiting for new prompt")
-            for s in done_sessions:
-                grp.add(self._create_session_row(s, category="done"))
-            self.cards_container.append(grp)
-
-    def _create_session_row(self, sdata: dict, category: str) -> Adw.ActionRow:
-        row = Adw.ActionRow()
-        row.set_use_markup(False)  # subtitles carry the user's command text
-        agent_kind = sdata.get("agent_kind") or sdata.get("kind", "agent")
-        name = sdata.get("name") or sdata.get("id", "agent")
-        cwd = sdata.get("cwd", "")
-
-        # The user's name is the card title; the state is an icon in front of it
-        row.set_title(name)
-        summary_text = sdata.get("summary") or ""
-        if category == "working":
-            indicator = Gtk.Spinner()
-            indicator.start()
-        else:
-            icon = ("dialog-warning-symbolic" if category == "waiting"
-                    else "dialog-error-symbolic" if summary_text.startswith("failed")
-                    else "emblem-ok-symbolic")
-            indicator = Gtk.Image.new_from_icon_name(icon)
-        indicator.set_tooltip_text({"waiting": "Waiting for you", "working": "Working", "done": summary_text or "Idle"}[category])
-        row.add_prefix(indicator)
-
-        # Extract subtitle / summary with clean folder information
-        summary = ""
-        waits = sdata.get("outstanding_waits", {})
-        for k, items in waits.items():
-            for item in items:
-                wtype = item.get("wait_type", "action")
-                wsum = item.get("summary", "")
-                summary = f"⚠️ [{wtype.upper()}] {wsum}"
-                break
-            if summary:
-                break
-
-        if not summary and summary_text and sdata.get("kind", "agent") != "agent":
-            summary = summary_text
-
-        folder_str = f"📁 {cwd}" if cwd else ""
-        if summary:
-            row.set_subtitle(f"{summary}  ·  {folder_str}" if folder_str else summary)
-        else:
-            if category == "working":
-                row.set_subtitle(f"Working in {folder_str}" if folder_str else "Executing tasks...")
-            elif category == "done":
-                row.set_subtitle(f"Turn completed in {folder_str}" if folder_str else "Turn completed")
-
-        # Action Button: Jump to Console
-        jump_btn = Gtk.Button(label="Jump to Console →")
-        jump_btn.set_valign(Gtk.Align.CENTER)
-        if category == "waiting":
-            jump_btn.add_css_class("suggested-action")
-            row.add_css_class("accent")
-        else:
-            jump_btn.add_css_class("flat")
-
-        # Only offer a jump that can land in the right place; otherwise say why not.
-        if sdata.get("x11_win_id") or is_tab_uuid(sdata.get("ptyxis_tab")):
-            jump_btn.connect("clicked", lambda btn, s=sdata: self._on_jump_clicked(btn, s))
-            row.set_activatable(True)
-            row.connect("activated", lambda r, s=sdata: self._on_jump_clicked(r, s))
-        else:
-            jump_btn.set_sensitive(False)
-            jump_btn.set_label("Jump unavailable")
-            jump_btn.set_tooltip_text(NO_JUMP_REASON)
-            sub = row.get_subtitle() or ""
-            row.set_subtitle(f"{sub}\n{NO_JUMP_REASON}" if sub else NO_JUMP_REASON)
-
-        kind_label = Gtk.Label(label=agent_kind)
-        kind_label.add_css_class("dim-label")
-        kind_label.set_valign(Gtk.Align.CENTER)
-        row.add_suffix(kind_label)
-
-        rename_btn = Gtk.Button.new_from_icon_name("document-edit-symbolic")
-        rename_btn.add_css_class("flat")
-        rename_btn.set_valign(Gtk.Align.CENTER)
-        rename_btn.set_tooltip_text("Rename")
-        rename_btn.update_property([Gtk.AccessibleProperty.LABEL], ["Rename session"])
-        rename_btn.connect("clicked", lambda b, s=sdata: self._on_rename_clicked(b, s))
-        row.add_suffix(rename_btn)
-
-        row.add_suffix(jump_btn)
-        return row
+        self._recompute_canvas_size()
 
     def _on_jump_clicked(self, widget, sdata: dict):
         display = Gdk.Display.get_default()
         ctx = display.get_app_launch_context() if display else None
 
-        # Create session object for backend
-        session = RegisteredSession(
-            id=sdata.get("id", ""),
-            pid=int(sdata.get("pid", 0)),
+        sid = sdata.get("id") or sdata.get("name")
+        sess = RegisteredSession(
+            id=sid,
+            pid=sdata.get("pid", 0),
             kind=sdata.get("kind", "agent"),
             agent_kind=sdata.get("agent_kind"),
             group=sdata.get("group"),
-            name=sdata.get("name", ""),
+            name=sdata.get("name", sid),
             cwd=sdata.get("cwd", ""),
             tty=sdata.get("tty"),
             ptyxis_tab=sdata.get("ptyxis_tab"),
             scope=sdata.get("scope"),
             kitty_window_id=sdata.get("kitty_window_id"),
-            x11_win_id=sdata.get("x11_win_id"),
-            status=sdata.get("status", "WORKING"),
-            last_event_ts=float(sdata.get("last_event_ts", 0.0)),
-            outstanding_waits=sdata.get("outstanding_waits", {})
+            x11_win_id=sdata.get("x11_win_id")
         )
 
-        from hub.jump import jump_to_session
-        success = jump_to_session(session, ctx=ctx)
-        if success:
-            self.show_toast(f"Focused session {session.name}")
+        ok = self.backend.focus(None, sess, ctx=ctx)
+        if ok:
+            self.show_toast(f"Switched to '{sess.name}'")
         else:
-            self.show_toast(f"Failed to focus session {session.name}")
+            self.show_toast(f"Could not focus '{sess.name}'")
