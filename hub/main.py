@@ -19,7 +19,7 @@ from hub.registry import SessionRegistry
 from hub.policy import PolicyManager
 from hub.sinks import notifications, tray
 from hub.state_machine import StateMachine
-from hub.socket_server import start_socket_server
+from hub.socket_server import start_socket_server, ensure_listening
 from hub.liveness import reconcile_liveness
 from hub.jump import jump_to_session
 
@@ -48,6 +48,7 @@ class HubDaemon:
             tray_mgr=self.tray_mgr,
             agents_cache=self.agents_cache
         )
+        self.transport = None
         self.running = True
 
     def handle_jump(self, session_id: str, activation_token: str = None):
@@ -76,6 +77,16 @@ class HubDaemon:
                 print(f"[Hub] Error in liveness loop: {e}")
             await asyncio.sleep(config.PROCESS_SCAN_INTERVAL_SECONDS)
 
+    async def socket_watchdog_loop(self):
+        while self.running:
+            await asyncio.sleep(config.SOCKET_CHECK_INTERVAL_SECONDS)
+            if not self.running:
+                break
+            try:
+                self.transport = await ensure_listening(self.state_machine, self.transport)
+            except Exception as e:
+                print(f"[Hub] Error in socket watchdog loop: {e}")
+
     async def glib_iteration_loop(self):
         """Pumps GLib main context inside asyncio loop to support AppIndicator / Gio."""
         ctx = GLib.MainContext.default()
@@ -91,11 +102,12 @@ class HubDaemon:
         print("[Hub] Starting Agent Attention Hub Daemon...")
         self.registry.load_from_disk()
         self.state_machine.reschedule_policy_expiry()  # already-expired policy fires (and notifies) immediately
-        transport = await start_socket_server(self.state_machine)
+        self.transport = await start_socket_server(self.state_machine)
         self.state_machine._refresh_ui()
 
         liveness_task = asyncio.create_task(self.liveness_loop())
         glib_task = asyncio.create_task(self.glib_iteration_loop())
+        watchdog_task = asyncio.create_task(self.socket_watchdog_loop())
 
         stop_event = asyncio.Event()
         loop = asyncio.get_running_loop()
@@ -110,7 +122,9 @@ class HubDaemon:
         self.running = False
         liveness_task.cancel()
         glib_task.cancel()
-        transport.close()
+        watchdog_task.cancel()
+        if self.transport is not None:
+            self.transport.close()
         if os.path.exists(config.SOCKET_PATH):
             try: os.remove(config.SOCKET_PATH)
             except OSError: pass

@@ -35,8 +35,23 @@ def load_json(p):
             pass
     return {}
 
+def hub_reachable() -> bool:
+    """Connect-only probe for the hub socket (does NOT send data)."""
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        try:
+            s.connect(SOCKET_PATH)
+            return True
+        finally:
+            s.close()
+    except OSError:
+        return False
+
 def send_control(action, **kwargs):
     """Send a control datagram to the daemon (the sole writer of policy.json). Exits 1 if unreachable."""
+    if not hub_reachable():
+        print(f"Error: hub daemon not reachable at {SOCKET_PATH}", file=sys.stderr)
+        sys.exit(1)
     payload = {
         "schema_version": 2,
         "ts": time.time(),
@@ -59,7 +74,13 @@ def cmd_status(args):
     sessions = reg.get("sessions", {})
 
     print("=== Agent Attention Hub Status ===")
-    print(f"Hub Socket: {'ACTIVE' if os.path.exists(SOCKET_PATH) else 'NOT FOUND'}")
+    if hub_reachable():
+        sock_status = "LISTENING"
+    elif os.path.exists(SOCKET_PATH):
+        sock_status = "NOT LISTENING (stale socket file; run: systemctl --user restart agent-hub.service)"
+    else:
+        sock_status = "NOT FOUND"
+    print(f"Hub Socket: {sock_status}")
     print(f"Active Sessions: {len(sessions)}")
 
     waiting = [s for s in sessions.values() if s.get("status") == "WAITING" or sum(len(v) for v in s.get("outstanding_waits", {}).values()) > 0]
@@ -174,6 +195,16 @@ def cmd_trace(args):
 
 def cmd_doctor(args):
     print("=== Agent Attention Hub Doctor ===")
+    if hub_reachable():
+        sock_status = "LISTENING"
+    elif os.path.exists(SOCKET_PATH):
+        sock_status = "NOT LISTENING (stale socket file; run: systemctl --user restart agent-hub.service)"
+    else:
+        sock_status = "NOT FOUND"
+    print(f"Hub Socket: {sock_status}")
+    if not hub_reachable():
+        sys.exit(1)
+
     from hub.liveness import reconcile_liveness
     from hub.registry import SessionRegistry
 

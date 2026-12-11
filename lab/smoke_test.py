@@ -109,7 +109,7 @@ async def test_suite():
             agents_cache=agents_cache
         )
 
-        from hub.socket_server import start_socket_server
+        from hub.socket_server import start_socket_server, ensure_listening, HubDatagramProtocol
         transport = await start_socket_server(state_machine)
         print(f"\n[1] Hub Daemon Socket Initialized (0600): {PASS}")
         sock_stat = os.stat(config.SOCKET_PATH)
@@ -457,6 +457,166 @@ async def test_suite():
         await asyncio.sleep(0.2)
         assert policy_mgr.policy["enabled"] is False
         print(f"[10e] Auto-approve expiry timer (flag flipped on disk, one notification) + HUD auto_state: {PASS}")
+
+        # 10f. Socket self-healing: unlinked / hijacked socket file recovery
+        # Healthy case: returns SAME transport object and prints nothing
+        same_transport = await ensure_listening(state_machine, transport)
+        assert same_transport is transport, "ensure_listening returned a different transport when healthy"
+
+        # Simulate pollution: remove socket file and bind a foreign listener
+        os.remove(config.SOCKET_PATH)
+        foreign_sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        foreign_sock.bind(config.SOCKET_PATH)
+        foreign_sock.setblocking(False)
+
+        # Assert ping probe fails to reach the daemon
+        HubDatagramProtocol.last_nonce = None
+        probe_nonce = 7771234
+        probe_sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        try:
+            probe_sock.sendto(json.dumps({"schema_version": 2, "event": {"type": "ping", "nonce": probe_nonce}}).encode("utf-8"), config.SOCKET_PATH)
+        finally:
+            probe_sock.close()
+        await asyncio.sleep(0.05)
+        assert HubDatagramProtocol.last_nonce != probe_nonce, "Foreign listener allowed ping to reach daemon"
+
+        # Call ensure_listening: must detect unreachable socket, rebind and return a new transport
+        new_transport = await ensure_listening(state_machine, transport, timeout=0.2)
+        assert new_transport is not transport, "ensure_listening did not return a new transport after socket loss"
+        transport = new_transport
+
+        # Assert a real hook shim event (run_shim, a PermissionRequest) now reaches the state machine
+        bob_heal_event = {
+            "hook_event_name": "PermissionRequest",
+            "session_id": "bob-smoke-heal-10f",
+            "cwd": "/home/tomek/workspace/project-heal",
+            "tool_name": "execute_command",
+            "tool_use_id": "call_heal_10f",
+            "tool_input": {"command": "make test"}
+        }
+        rc, out, err = run_shim("bob", bob_heal_event)
+        assert rc == 0, f"Shim failed after heal: rc={rc}, err={err}"
+        await asyncio.sleep(0.1)
+        assert "bob-smoke-heal-10f" in registry.sessions, "Session bob-smoke-heal-10f not in registry after self-healing"
+
+        # Drain any probe datagrams queued on foreign_sock before rebinding
+        while True:
+            try:
+                foreign_sock.recv(4096)
+            except (BlockingIOError, OSError):
+                break
+
+        # Assert foreign listener no longer owns the path: send a datagram and check that the daemon receives it
+        post_heal_nonce = 888999
+        post_probe_sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        try:
+            post_probe_sock.sendto(json.dumps({"schema_version": 2, "event": {"type": "ping", "nonce": post_heal_nonce}}).encode("utf-8"), config.SOCKET_PATH)
+        finally:
+            post_probe_sock.close()
+        await asyncio.sleep(0.05)
+
+        assert HubDatagramProtocol.last_nonce == post_heal_nonce, "Daemon did not receive datagram sent to socket path"
+
+        foreign_received = False
+        try:
+            data = foreign_sock.recv(4096)
+            if data:
+                foreign_received = True
+        except (BlockingIOError, OSError):
+            pass
+        assert not foreign_received, "Foreign listener received datagram after daemon rebound"
+        foreign_sock.close()
+        print(f"[10f] Socket self-healing (unlinked/hijacked recovery, foreign listener replaced): {PASS}")
+
+        # 10g. Input validation: drop malformed/junk datagrams without creating sessions
+        sessions_before = dict(registry.sessions)
+
+        def send_raw_dgram(raw_bytes):
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            try:
+                s.sendto(raw_bytes, config.SOCKET_PATH)
+            finally:
+                s.close()
+
+        # Send malformed datagrams
+        send_raw_dgram(b"{}")
+        send_raw_dgram(b"[]")
+        send_raw_dgram(b"not json")
+        send_raw_dgram(json.dumps({"event": {"type": "activity"}}).encode("utf-8"))
+        send_raw_dgram(json.dumps({"event": {"type": "activity"}, "session": {"id": "x", "pid": 0}}).encode("utf-8"))
+        send_raw_dgram(json.dumps({"schema_version": 2, "event": {"type": "ping", "nonce": 99999}}).encode("utf-8"))
+
+        await asyncio.sleep(0.1)
+        assert registry.sessions == sessions_before, f"Malformed / ping datagram created sessions: {set(registry.sessions) - set(sessions_before)}"
+
+        # Valid datagram afterwards still creates its session
+        valid_sess_event = {
+            "schema_version": 2,
+            "ts": time.time(),
+            "agent": {"kind": "bob", "version": None},
+            "session": {
+                "id": "bob-smoke-valid-10g",
+                "pid": 54321,
+                "name": "valid-10g",
+                "group": "default",
+                "cwd": "/tmp",
+                "project_name": "tmp"
+            },
+            "terminal": {"tty": None, "scope": None, "ptyxis_tab": None},
+            "event": {
+                "type": "activity",
+                "tool": "read_file",
+                "summary": "Valid session event"
+            }
+        }
+        send_raw_dgram(json.dumps(valid_sess_event).encode("utf-8"))
+        await asyncio.sleep(0.1)
+        assert "bob-smoke-valid-10g" in registry.sessions, "Valid datagram did not create session"
+
+        # Also assert a control datagram still works
+        policy_mgr.set_sound_enabled(False)
+        ctrl_event = {
+            "schema_version": 2,
+            "ts": time.time(),
+            "event": {
+                "type": "control",
+                "action": "set_sound",
+                "enabled": True
+            }
+        }
+        send_raw_dgram(json.dumps(ctrl_event).encode("utf-8"))
+        await asyncio.sleep(0.1)
+        assert policy_mgr.policy.get("sound_enabled") is True, "Control datagram failed"
+        print(f"[10g] Input validation (junk/malformed dropped, sessions guarded, control/valid intact): {PASS}")
+
+        # 10h. Status probe: detect stale socket vs live listener in status & doctor
+        stale_hub_dir = tempfile.mkdtemp(prefix="agent-hub-smoke-stale-")
+        try:
+            stale_sock_path = os.path.join(stale_hub_dir, "hub.sock")
+            stale_s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            stale_s.bind(stale_sock_path)
+            stale_s.close()  # File remains on disk, but socket is closed/stale
+
+            stale_env = {**os.environ, "AGENT_HUB_DIR": stale_hub_dir}
+            rc, out, err = await run_agentctl("status", env=stale_env)
+            assert rc == 0, f"agentctl status failed with rc={rc}: {err}"
+            assert "Hub Socket: NOT LISTENING" in out, f"Expected NOT LISTENING for stale socket, got:\n{out}"
+
+            rc, out, err = await run_agentctl("doctor", env=stale_env)
+            assert rc == 1, f"Expected doctor rc=1 for stale socket, got rc={rc}"
+            assert "Hub Socket: NOT LISTENING" in out, f"Expected NOT LISTENING in doctor output, got:\n{out}"
+
+            # With live in-process server (default AGENT_HUB_DIR = _SMOKE_HUB_DIR)
+            rc, out, err = await run_agentctl("status")
+            assert rc == 0, f"agentctl status failed with rc={rc}: {err}"
+            assert "Hub Socket: LISTENING" in out, f"Expected LISTENING for live server, got:\n{out}"
+
+            rc, out, err = await run_agentctl("doctor")
+            assert rc == 0, f"Expected doctor rc=0 for live server, got rc={rc}: {err}"
+            assert "Hub Socket: LISTENING" in out, f"Expected LISTENING in doctor output, got:\n{out}"
+        finally:
+            shutil.rmtree(stale_hub_dir, ignore_errors=True)
+        print(f"[10h] Real status probe (stale socket detection, doctor exit 1, live LISTENING): {PASS}")
 
         # 11. Test Scenario H: Liveness Reconciliation
         dead_session = RegisteredSession(
