@@ -257,7 +257,7 @@ async def test_suite():
         assert x11_drv.requires_activation_context is False
 
         from ctl.agent_launch_impl import launch_session
-        spawned_win_id = launch_session(name="smoke-jump-target", agent="sleep", cwd="/tmp", command="sleep 6")
+        spawned_win_id = launch_session(name="smoke-jump-target", agent="sleep", cwd="/tmp", command="sleep 6; exit")
         assert spawned_win_id > 0, f"Expected valid win_id, got {spawned_win_id}"
 
         # Verify window hygiene state via xprop
@@ -322,9 +322,6 @@ async def test_suite():
     finally:
         if transport is not None:
             transport.close()
-        if spawned_win_id:
-            subprocess.run(["wmctrl", "-i", "-c", str(spawned_win_id)],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         shutil.rmtree(_SMOKE_HUB_DIR, ignore_errors=True)
 
 def main():

@@ -27,7 +27,7 @@ def test_title_stability_and_jump():
     try:
         # 1. Spawn session in dedicated X11 Ptyxis window
         session_name = f"jump-test-{int(time.time())}"
-        win_id = launch_session(name=session_name, cwd="/home/tomek", command="sleep 10")
+        win_id = launch_session(name=session_name, cwd="/home/tomek", command="sleep 10; exit")
         assert win_id > 0, f"Failed to spawn window for {session_name}"
         print(f"Spawned test window ID: {win_id} (0x{win_id:08x})")
 
@@ -83,9 +83,7 @@ def test_title_stability_and_jump():
         print(f"Jump to non-focused window verified: {jump_verified}")
         assert jump_verified, f"Expected active window {win_id}, but got {active_after}"
     finally:
-        # Cleanup test window and temp hub dir
-        if win_id:
-            subprocess.run(["wmctrl", "-i", "-c", str(win_id)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # The test window closes itself (command ends with "; exit"); only remove the temp hub dir.
         shutil.rmtree(_E2E_HUB_DIR, ignore_errors=True)
     print("=== Jump & Title Stability Test Completed Successfully ===")
 
