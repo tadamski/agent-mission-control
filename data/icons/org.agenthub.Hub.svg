@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- Base GNOME Adwaita Dark 4 Slate Container -->
+  <rect x="16" y="16" width="96" height="96" rx="22" ry="22" fill="#241f31"/>
+
+  <!-- Three Offset Spatial Canvas Panels (Unequal Size, Irregular Placement) -->
+  <!-- Panel A (Back Left): 38x42 -->
+  <rect x="30" y="30" width="38" height="42" rx="3" ry="3" fill="#ffffff" stroke="#241f31" stroke-width="1" stroke-opacity="0.2"/>
+
+  <!-- Panel B (Back Right): 40x48 -->
+  <rect x="58" y="42" width="40" height="48" rx="3" ry="3" fill="#ffffff" stroke="#241f31" stroke-width="1" stroke-opacity="0.2"/>
+
+  <!-- Panel C (Front / Overlapping): 48x34 -->
+  <rect x="36" y="58" width="48" height="34" rx="3" ry="3" fill="#ffffff" stroke="#241f31" stroke-width="1" stroke-opacity="0.2"/>
+
+  <!-- Attention Accent Dot on Front Panel (Orange 3 #ff7800: One Needs You) -->
+  <circle cx="50" cy="75" r="5" fill="#ff7800"/>
+</svg>

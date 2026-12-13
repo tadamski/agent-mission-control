@@ -46,13 +46,15 @@ class TrayManager:
     def _setup_indicator(self):
         try:
             Gtk.init_check(None)
-            self.indicator = AppIndicator3.Indicator.new(
-                "agent-hub",
-                "utilities-terminal",
+            hicolor_path = os.path.expanduser("~/.local/share/icons/hicolor")
+            self.indicator = AppIndicator3.Indicator.new_with_path(
+                "org.agenthub.Hub",
+                "org.agenthub.Hub-symbolic",
                 AppIndicator3.IndicatorCategory.APPLICATION_STATUS,
+                hicolor_path
             )
             self.indicator.set_status(AppIndicator3.IndicatorStatus.ACTIVE)
-            self.indicator.set_label("Auto-Approve OFF", "agent-hub")
+            self.indicator.set_label("Auto-Approve OFF", "org.agenthub.Hub")
 
             self.menu = Gtk.Menu()
             self._rebuild_menu({})
@@ -159,8 +161,19 @@ class TrayManager:
 
         label_str = " · ".join(parts)
 
+        if waiting_count > 0:
+            target_icon = "org.agenthub.Hub-attention-symbolic"
+            icon_desc = "Mission Control: Attention Required"
+        elif working_count > 0:
+            target_icon = "org.agenthub.Hub-busy-symbolic"
+            icon_desc = "Mission Control: Working"
+        else:
+            target_icon = "org.agenthub.Hub-symbolic"
+            icon_desc = "Mission Control: Idle"
+
         try:
-            self.indicator.set_label(label_str, "agent-hub")
+            self.indicator.set_icon_full(target_icon, icon_desc)
+            self.indicator.set_label(label_str, "org.agenthub.Hub")
             self._rebuild_menu(sessions_dict, auto_active, time_remaining, sound_enabled)
         except Exception as e:
             print(f"[Tray] Error updating tray: {e}")

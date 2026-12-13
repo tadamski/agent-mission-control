@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Agent Attention Hub
-Comment=Notifications for AI coding agents waiting for input
+Name=Mission Control
+Comment=Spatial Mission Control HUD & Agent Attention Hub
 Exec=@MCH@
-Icon=dialog-question
+Icon=org.agenthub.Hub
+StartupWMClass=org.agenthub.Hub
 Terminal=false
-NoDisplay=true
-Categories=Utility;
+Categories=Utility;Development;

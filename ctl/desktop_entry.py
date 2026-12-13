@@ -47,8 +47,41 @@ def status() -> str:
         return "OUTDATED"
     return "OK" if current == render() else "OUTDATED"
 
+def install_icons(icons_base: str = None) -> None:
+    """Install Mission Control desktop and symbolic state icons into hicolor icon theme."""
+    import shutil
+    base = icons_base or os.path.expanduser("~/.local/share/icons/hicolor")
+    scalable_dir = os.path.join(base, "scalable", "apps")
+    symbolic_dir = os.path.join(base, "symbolic", "apps")
+    os.makedirs(scalable_dir, exist_ok=True)
+    os.makedirs(symbolic_dir, exist_ok=True)
+
+    src_dir = os.path.join(os.path.dirname(CTL_DIR), "data", "icons")
+    if not os.path.isdir(src_dir):
+        return
+
+    icon_map = {
+        "org.agenthub.Hub.svg": scalable_dir,
+        "org.agenthub.Hub-symbolic.svg": symbolic_dir,
+        "org.agenthub.Hub-attention-symbolic.svg": symbolic_dir,
+        "org.agenthub.Hub-busy-symbolic.svg": symbolic_dir,
+    }
+    for name, dst_dir in icon_map.items():
+        src = os.path.join(src_dir, name)
+        dst = os.path.join(dst_dir, name)
+        if os.path.exists(src):
+            shutil.copy2(src, dst)
+
+    try:
+        subprocess.run(["gtk4-update-icon-cache", "-f", "-t", base],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def install() -> str:
-    """Write the entry atomically (0644). Returns 'installed' | 'updated' | 'unchanged'."""
+    """Write the entry atomically (0644) and install icons. Returns 'installed' | 'updated' | 'unchanged'."""
+    install_icons()
     st = status()
     if st == "OK":
         return "unchanged"

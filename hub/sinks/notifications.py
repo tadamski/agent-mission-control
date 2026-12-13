@@ -23,7 +23,7 @@ class NotificationManager:
                 self.app = Gio.Application.get_default()
                 if not self.app:
                     self.app = Gio.Application(application_id=self.app_id,
-                                               flags=Gio.ApplicationFlags.FLAGS_NONE)
+                                               flags=Gio.ApplicationFlags.NON_UNIQUE)
                     self.app.register(None)
 
                 # Register focus-session action

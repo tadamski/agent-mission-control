@@ -130,8 +130,8 @@ headerbar {
 class AgentHudApp(Adw.Application):
     def __init__(self):
         super().__init__(
-            application_id="org.agent.AttentionHub.HUD",
-            flags=Gio.ApplicationFlags.DEFAULT_FLAGS
+            application_id="org.agenthub.Hub",
+            flags=Gio.ApplicationFlags.NON_UNIQUE
         )
         self.state_client = None
         self.window = None
