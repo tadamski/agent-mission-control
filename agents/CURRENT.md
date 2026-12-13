@@ -20,7 +20,15 @@
 
 ---
 
-## 2. Settled & Completed Milestones
+## 2. Active Tasks & Backlog
+
+1. **Multi-Card Rectangle Selection & Group Dragging**:
+   - Specification: [`agents/TASK-MULTI-CARD-SELECTION-AND-GROUP-DRAG.md`](TASK-MULTI-CARD-SELECTION-AND-GROUP-DRAG.md:1)
+   - Scope: Rubberband selection marquee on empty canvas, Shift/Ctrl+click toggles, group translation preserving relative offsets, non-negative bounds clamping, and atomic coordinate persistence.
+
+---
+
+## 3. Settled & Completed Milestones
 
 1. **Chrome-Style Session Restore & Synchronization** (Completed 2026-12-13):
    - `canvas.json` Schema v3 with `kind_source`, `cwd_verified`, validated `resume_id`, and `closed_by_user`.
