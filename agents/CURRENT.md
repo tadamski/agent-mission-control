@@ -22,15 +22,20 @@
 
 ## 2. Active Tasks & Backlog
 
-1. **Multi-Card Rectangle Selection & Group Dragging**:
-   - Specification: [`agents/TASK-MULTI-CARD-SELECTION-AND-GROUP-DRAG.md`](TASK-MULTI-CARD-SELECTION-AND-GROUP-DRAG.md:1)
-   - Scope: Rubberband selection marquee on empty canvas, Shift/Ctrl+click toggles, group translation preserving relative offsets, non-negative bounds clamping, and atomic coordinate persistence.
+*(No active tasks pending — ready for next feature spike / roadmap item)*
 
 ---
 
 ## 3. Settled & Completed Milestones
 
-1. **Chrome-Style Session Restore & Synchronization** (Completed 2026-12-13):
+1. **Multi-Card Rectangle Selection & Group Dragging** (Completed 2026-12-13):
+   - Specification: [`agents/TASK-MULTI-CARD-SELECTION-AND-GROUP-DRAG.md`](TASK-MULTI-CARD-SELECTION-AND-GROUP-DRAG.md:1)
+   - Rubberband marquee selection on empty canvas with real-time intersection highlighting.
+   - Shift/Ctrl+click toggles, Escape / click-outside deselection.
+   - Multi-card group translation preserving relative spatial offsets with non-negative bounds clamping (`x >= 0, y >= 0`).
+   - Atomic multi-card coordinate persistence in `CanvasStore.save_positions()`.
+   - Comprehensive test suite in [`lab/test_selection.py`](../lab/test_selection.py).
+2. **Chrome-Style Session Restore & Synchronization** (Completed 2026-12-13):
    - `canvas.json` Schema v3 with `kind_source`, `cwd_verified`, validated `resume_id`, and `closed_by_user`.
    - Dynamic crash banner (`Adw.Banner`) and header `[↺ Restore]` button (`Ctrl+Shift+R`).
    - Modal preview dialog with checkboxes and per-row delete/forget buttons (`🗑️`).
