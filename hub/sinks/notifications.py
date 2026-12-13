@@ -12,7 +12,7 @@ except Exception:
     GIO_AVAILABLE = False
 
 class NotificationManager:
-    def __init__(self, app_id: str = "org.agenthub.Hub", on_jump: Optional[Callable[[str, Optional[str]], None]] = None):
+    def __init__(self, app_id: str = "io.github.tadamski.AgentMissionControl", on_jump: Optional[Callable[[str, Optional[str]], None]] = None):
         self.app_id = app_id
         self.app: Optional[Gio.Application] = None
         self.on_jump = on_jump
@@ -95,7 +95,7 @@ class NotificationManager:
 
         try:
             self.bus.register_object(
-                "/org/agenthub/Hub",
+                "/io/github/tadamski/AgentMissionControl",
                 node_info.interfaces[0],
                 method_call,
                 None,

@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Mission Control
+Name=Agent Mission Control
 Comment=Spatial Mission Control HUD & Agent Attention Hub
-Exec=@MCH@
-Icon=org.agenthub.Hub
-StartupWMClass=org.agenthub.Hub
+Exec=@AMC@
+Icon=io.github.tadamski.AgentMissionControl
+StartupWMClass=io.github.tadamski.AgentMissionControl
 Terminal=false
 Categories=Utility;Development;

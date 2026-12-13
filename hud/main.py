@@ -130,7 +130,7 @@ headerbar {
 class AgentHudApp(Adw.Application):
     def __init__(self):
         super().__init__(
-            application_id="org.agenthub.Hub",
+            application_id="io.github.tadamski.AgentMissionControl",
             flags=Gio.ApplicationFlags.NON_UNIQUE
         )
         self.state_client = None

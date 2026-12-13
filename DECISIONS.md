@@ -4,7 +4,7 @@ Anything listed here has been tested and settled. If a design doc, report, or ta
 proposes one of these again, that document is wrong. Reopening requires a *new fact*
 (a version change, a new API), not a new hypothesis.
 
-Last updated: 2026-12-11 (D8)
+Last updated: 2026-12-13 (D11)
 
 ---
 
@@ -113,6 +113,34 @@ the user confirmed both.
 - Failure mode is benign: no uuid is learned and Jump stays disabled with its reason.
 - It only yields a uuid while the Ptyxis window is unfocused; it retries every 30 s for about an hour
   while the session is not WORKING.
+
+## D9. Product identity — DECIDED 2026-12-13
+
+- **Display name:** Agent Mission Control
+- **CLI binary:** `amc`
+- **Repository:** `agent-mission-control`
+- **Application ID:** `io.github.tadamski.AgentMissionControl`
+
+### Rejected name families and evidence (do not re-propose):
+
+| Rejected | Why |
+|---|---|
+| `AgentDeck` | ~9 existing products, incl. two direct competitors: asheshgoplani/agent-deck ("terminal session manager for AI coding agents") and puritysb/AgentDeck ("which sessions are working or waiting, with approvals") |
+| `AgentBoard` | hkust-nlp/AgentBoard is a NeurIPS 2024 Oral paper; agentboard.cc auto-detects Claude Code / Codex / Gemini CLI sessions |
+| `ShellBoard` | phona/shellboard — "vendor-neutral web cockpit for persistent coding-agent shells"; calmbit-sro/shellboard — a terminal emulator |
+| Any `Agent<Noun>` or `<Qualifier>Board` | Saturated namespace. Three for three. Don't search further in these families. |
+| `Helm` | CNCF Helm — **already at `/usr/bin/helm` on this machine** |
+| `Nexus`, `Synapse`, `Sentry`, `Argus`, `Prism`, `Aura` | Sonatype Nexus (in user's Maven ecosystem); Matrix Synapse; Sentry.io; Argus network monitor & GNOME "Argos" extension; PrismJS; Arch `aura` helper |
+| Anything cockpit-themed | **Cockpit is a Red Hat product**, shipped in Fedora. Keep out of name, tagline, and README. |
+| `Blip`, `Hangar` | Each covers only half the product — monitoring or workspace, not both |
+
+## D10. `gsd-media-keys` cannot supply an XDG activation token — CLOSED
+
+`gnome-settings-daemon-51.1`: `strings` on `/usr/libexec/gsd-media-keys` returns no match for `activation`, `startup-id`, or `DESKTOP_STARTUP`, and `nm -D` shows it spawns through a base `GAppLaunchContext`, whose `get_startup_notify_id()` returns NULL by construction. `XDG_ACTIVATION_TOKEN` is always empty on that path. The only working route is a compositor-side keybinding — already implemented via `Main.wm.addKeybinding`.
+
+## D11. `skip_taskbar` has no setter on Wayland — CLOSED
+
+`nm -D /usr/lib64/libmutter-51.so.0` exports `meta_window_is_skip_taskbar` only; `Meta-51.typelib` contains `skip-taskbar` but no `set_skip_taskbar`. The property is read-only. The shipped `Object.defineProperty` + `notify()` approach works because window-list reads the property from JavaScript on the same cached GJS wrapper — but it is a cross-extension hack and must be re-verified after any GNOME Shell update.
 
 ---
 

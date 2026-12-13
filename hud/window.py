@@ -8,6 +8,7 @@ import os
 import subprocess
 import re
 import json
+import sys
 import time
 import math
 import threading
@@ -936,6 +937,19 @@ class HudWindow(Adw.ApplicationWindow):
         self.new_btn.connect("clicked", self._on_new_session_clicked)
         self.header_bar.pack_start(self.new_btn)
 
+        # [↺ Restore Layout] Button
+        self.restore_btn = Gtk.Button()
+        restore_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        restore_icon = Gtk.Image.new_from_icon_name("view-refresh-symbolic")
+        restore_label = Gtk.Label(label="Restore Layout")
+        restore_box.append(restore_icon)
+        restore_box.append(restore_label)
+        self.restore_btn.set_child(restore_box)
+        self.restore_btn.set_tooltip_text("Preview and restore saved session tabs")
+        self.restore_btn.add_css_class("flat")
+        self.restore_btn.connect("clicked", self._on_restore_layout_clicked)
+        self.header_bar.pack_start(self.restore_btn)
+
         # Sound Toggle Button
         self.sound_btn = Gtk.Button()
         self.sound_btn.set_tooltip_text("Toggle Audio Notifications")
@@ -1289,6 +1303,149 @@ class HudWindow(Adw.ApplicationWindow):
         dlg.connect("response", on_response)
         dlg.present(self)
 
+    def _on_restore_layout_clicked(self, _btn):
+        saved = self.canvas_store.get_restorable_sessions()
+        if not saved:
+            self.show_toast("No saved sessions found in layout manifest.")
+            return
+
+        live_names = set(self.state_client.sessions.keys()) | {
+            s.get("name") for s in self.state_client.sessions.values() if s.get("name")
+        }
+
+        dialog = Adw.Window()
+        dialog.set_transient_for(self)
+        dialog.set_modal(True)
+        dialog.set_default_size(520, 440)
+        dialog.set_title("Restore Session Layout")
+
+        main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        dialog.set_content(main_box)
+
+        hb = Adw.HeaderBar()
+        hb.set_show_end_title_buttons(False)
+        hb.set_show_start_title_buttons(False)
+
+        cancel_btn = Gtk.Button(label="Cancel")
+        cancel_btn.connect("clicked", lambda _: dialog.close())
+        hb.pack_start(cancel_btn)
+
+        restore_action_btn = Gtk.Button(label="Restore")
+        restore_action_btn.add_css_class("suggested-action")
+        hb.pack_end(restore_action_btn)
+        main_box.append(hb)
+
+        # Instructions banner
+        banner_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        banner_box.set_margin_start(16)
+        banner_box.set_margin_end(16)
+        banner_box.set_margin_top(12)
+        banner_box.set_margin_bottom(8)
+        title_lbl = Gtk.Label(label="Select Saved Sessions to Launch:")
+        title_lbl.set_halign(Gtk.Align.START)
+        title_lbl.add_css_class("heading")
+        banner_box.append(title_lbl)
+        desc_lbl = Gtk.Label(label="Tabs will be launched sequentially with their saved coordinates and directories.")
+        desc_lbl.set_halign(Gtk.Align.START)
+        desc_lbl.add_css_class("dim-caption")
+        banner_box.append(desc_lbl)
+        main_box.append(banner_box)
+
+        # Scrolled List of Sessions
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_vexpand(True)
+        scroller.set_margin_start(16)
+        scroller.set_margin_end(16)
+        scroller.set_margin_bottom(16)
+
+        list_box = Gtk.ListBox()
+        list_box.add_css_class("boxed-list")
+        list_box.set_selection_mode(Gtk.SelectionMode.NONE)
+        scroller.set_child(list_box)
+        main_box.append(scroller)
+
+        checkboxes = []  # list of (Gtk.CheckButton, session_dict, is_live)
+
+        for item in saved:
+            name = item["name"]
+            kind = item.get("kind", "agent")
+            cwd = item.get("cwd", "/home/tomek")
+            is_live = name in live_names
+
+            row = Adw.ActionRow()
+            row.set_title(name)
+            subtitle = f"📁 {cwd}"
+            if is_live:
+                subtitle += "  ·  ● Already Running"
+            row.set_subtitle(subtitle)
+
+            chk = Gtk.CheckButton()
+            chk.set_valign(Gtk.Align.CENTER)
+            if is_live:
+                chk.set_active(False)
+                chk.set_sensitive(False)
+            else:
+                chk.set_active(True)
+                chk.set_sensitive(True)
+
+            row.add_prefix(chk)
+
+            # Agent Kind icon prefix
+            kind_icon = create_agent_icon_widget(kind, name=name, pixel_size=20)
+            kind_icon.set_valign(Gtk.Align.CENTER)
+            row.add_suffix(kind_icon)
+
+            list_box.append(row)
+            checkboxes.append((chk, item, is_live))
+
+        def update_restore_button_label():
+            count = sum(1 for chk, _, is_live in checkboxes if chk.get_active() and not is_live)
+            restore_action_btn.set_label(f"Restore ({count})" if count > 0 else "Restore")
+            restore_action_btn.set_sensitive(count > 0)
+
+        for chk, _, is_live in checkboxes:
+            if not is_live:
+                chk.connect("toggled", lambda _: update_restore_button_label())
+
+        update_restore_button_label()
+
+        def on_do_restore(_b):
+            to_launch = [item for chk, item, is_live in checkboxes if chk.get_active() and not is_live]
+            dialog.close()
+            if not to_launch:
+                return
+
+            self.show_toast(f"Restoring {len(to_launch)} session tab(s)...")
+
+            def worker():
+                ctl_dir = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+                agentctl_path = os.path.join(ctl_dir, "ctl", "agentctl")
+                for s in to_launch:
+                    s_name = s["name"]
+                    s_cwd = s.get("cwd") or os.path.expanduser("~")
+                    s_kind = str(s.get("kind", "bob")).lower()
+                    s_cmd = s.get("command")
+
+                    args = [sys.executable, agentctl_path, "new-tab", "--name", s_name, "--cwd", s_cwd]
+                    if s_cmd:
+                        args += ["--cmd", str(s_cmd)]
+                    elif "claude" in s_kind or "anthropic" in s_kind:
+                        args += ["--agent", "claude"]
+                    elif "bob" in s_kind:
+                        args += ["--agent", "bob"]
+
+                    try:
+                        subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    except Exception as e:
+                        print(f"[Restore] Error spawning {s_name}: {e}")
+
+                    time.sleep(0.5)  # Stagger launches by 500ms
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        restore_action_btn.connect("clicked", on_do_restore)
+        dialog.present()
+
     def _on_rename_clicked(self, btn, sdata: dict):
         from ctl.agent_launch_impl import validate_name, NewTabError
         sid = sdata.get("id") or sdata.get("name")
@@ -1387,6 +1544,7 @@ class HudWindow(Adw.ApplicationWindow):
         existing_placed = {c.session_name: (c._current_x, c._current_y) for c in self.card_widgets.values()}
 
         for sid, s in sessions_dict.items():
+            self.canvas_store.sync_session_metadata(s)
             name = s.get("name") or s.get("id", "agent")
             live_names.add(name)
 

@@ -8,8 +8,9 @@ import os
 import subprocess
 
 CTL_DIR = os.path.dirname(os.path.realpath(__file__))
-TEMPLATE_PATH = os.path.join(CTL_DIR, "org.agenthub.Hub.desktop")
-DESKTOP_NAME = "org.agenthub.Hub.desktop"
+APP_ID = "io.github.tadamski.AgentMissionControl"
+DESKTOP_NAME = f"{APP_ID}.desktop"
+TEMPLATE_PATH = os.path.join(CTL_DIR, DESKTOP_NAME)
 
 def apps_dir() -> str:
     return os.environ.get("AGENT_HUB_APPS_DIR") or os.path.expanduser("~/.local/share/applications")
@@ -17,13 +18,13 @@ def apps_dir() -> str:
 def target_path() -> str:
     return os.path.join(apps_dir(), DESKTOP_NAME)
 
-def resolve_mch() -> str:
-    """~/.local/bin/mch if it is a symlink resolving to this checkout's ctl/mch, else ctl/mch itself."""
-    mch = os.path.join(CTL_DIR, "mch")
-    link = os.path.expanduser("~/.local/bin/mch")
-    if os.path.islink(link) and os.path.realpath(link) == os.path.realpath(mch):
+def resolve_amc() -> str:
+    """~/.local/bin/amc if it is a symlink resolving to this checkout's ctl/amc, else ctl/amc itself."""
+    amc = os.path.join(CTL_DIR, "amc")
+    link = os.path.expanduser("~/.local/bin/amc")
+    if os.path.islink(link) and os.path.realpath(link) == os.path.realpath(amc):
         return link
-    return mch
+    return amc
 
 def _exec_quote(path: str) -> str:
     """Quote per the Desktop Entry spec when the path has reserved characters."""
@@ -34,7 +35,7 @@ def _exec_quote(path: str) -> str:
 
 def render() -> str:
     with open(TEMPLATE_PATH, "r", encoding="utf-8") as f:
-        return f.read().replace("@MCH@", _exec_quote(resolve_mch()))
+        return f.read().replace("@AMC@", _exec_quote(resolve_amc()))
 
 def status() -> str:
     """OK | MISSING | OUTDATED. Read-only."""
@@ -61,10 +62,10 @@ def install_icons(icons_base: str = None) -> None:
         return
 
     icon_map = {
-        "org.agenthub.Hub.svg": scalable_dir,
-        "org.agenthub.Hub-symbolic.svg": symbolic_dir,
-        "org.agenthub.Hub-attention-symbolic.svg": symbolic_dir,
-        "org.agenthub.Hub-busy-symbolic.svg": symbolic_dir,
+        f"{APP_ID}.svg": scalable_dir,
+        f"{APP_ID}-symbolic.svg": symbolic_dir,
+        f"{APP_ID}-attention-symbolic.svg": symbolic_dir,
+        f"{APP_ID}-busy-symbolic.svg": symbolic_dir,
     }
     for name, dst_dir in icon_map.items():
         src = os.path.join(src_dir, name)

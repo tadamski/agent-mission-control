@@ -701,7 +701,7 @@ async def test_suite():
             def run_install(*a):
                 r = subprocess.run([sys.executable, install_path, *a], env=denv, capture_output=True, text=True)
                 return r.returncode, r.stdout, r.stderr
-            target = os.path.join(apps_dir, "org.agenthub.Hub.desktop")
+            target = os.path.join(apps_dir, desktop_entry.DESKTOP_NAME)
             rc, out, _ = run_install("--check")
             assert rc == 1 and not os.path.exists(target), "--check must fail and not write when missing"
             rc, out, err = await run_agentctl("doctor", env=denv)
@@ -710,9 +710,9 @@ async def test_suite():
             assert rc == 0 and os.path.exists(target), (rc, out, err)
             assert (os.stat(target).st_mode & 0o777) == 0o644, "desktop file must be 0644"
             content = open(target).read()
-            assert "@MCH@" not in content and "Exec=" in content and content.count("Exec=/") == 1
+            assert "@AMC@" not in content and "@MCH@" not in content and "Exec=" in content and content.count("Exec=/") == 1
             exec_path = [l for l in content.splitlines() if l.startswith("Exec=")][0][5:]
-            assert os.path.realpath(exec_path) == os.path.realpath(os.path.join(PROJECT_ROOT, "ctl", "mch")), exec_path
+            assert os.path.realpath(exec_path) == os.path.realpath(os.path.join(PROJECT_ROOT, "ctl", "amc")), exec_path
             mtime = os.stat(target).st_mtime_ns
             rc, out, err = run_install()
             assert rc == 0 and "already up to date" in out and os.stat(target).st_mtime_ns == mtime and open(target).read() == content

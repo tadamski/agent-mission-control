@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""MCH (Mission Control HUD) Launch Executable."""
+"""AMC (Agent Mission Control) Launch Executable."""
 import os
 import sys
 

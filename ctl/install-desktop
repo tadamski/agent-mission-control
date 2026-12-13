@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Install the notification .desktop entry (org.agenthub.Hub.desktop) for Agent Attention Hub.
+"""Install the notification .desktop entry (io.github.tadamski.AgentMissionControl.desktop) for Agent Mission Control.
 
-  install-desktop           write ~/.local/share/applications/org.agenthub.Hub.desktop (idempotent)
+  install-desktop           write ~/.local/share/applications/io.github.tadamski.AgentMissionControl.desktop (idempotent)
   install-desktop --check   exit 0 if installed and up to date, else 1; writes nothing
 
 AGENT_HUB_APPS_DIR overrides the applications directory (used by tests).
@@ -30,7 +30,7 @@ def main():
     if result == "unchanged":
         print(f"{path}: already up to date")
     else:
-        print(f"{path}: {result} (Exec={desktop_entry.resolve_mch()})")
+        print(f"{path}: {result} (Exec={desktop_entry.resolve_amc()})")
     return 0
 
 if __name__ == "__main__":
