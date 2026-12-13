@@ -49,16 +49,15 @@ headerbar {
 }
 .spatial-card.card-group-dragging {
     opacity: 0.90;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 .spatial-card.card-selected {
-    outline: 2px solid #3584e4;
-    outline-offset: -1px;
-    box-shadow: 0 4px 14px rgba(53, 132, 228, 0.25);
+    background: linear-gradient(145deg, #3a3b4c, #2e2f3d);
+    box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.25), 0 8px 24px rgba(0, 0, 0, 0.55);
 }
 .selection-marquee {
-    background-color: rgba(53, 132, 228, 0.15);
-    border: 1.5px solid rgba(53, 132, 228, 0.75);
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 1.5px dashed rgba(255, 255, 255, 0.45);
     border-radius: 4px;
 }
 .card-waiting {
@@ -66,14 +65,26 @@ headerbar {
     background: linear-gradient(145deg, rgba(224, 27, 36, 0.22), rgba(38, 22, 26, 0.95));
     box-shadow: 0 0 16px rgba(224, 27, 36, 0.35);
 }
+.card-waiting.card-selected {
+    background: linear-gradient(145deg, rgba(224, 27, 36, 0.32), rgba(58, 28, 34, 0.95));
+    box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.25), 0 0 20px rgba(224, 27, 36, 0.45);
+}
 .card-working {
     border: 1.5px solid #3584e4;
     background: linear-gradient(145deg, rgba(53, 132, 228, 0.18), rgba(24, 30, 42, 0.95));
     box-shadow: 0 0 12px rgba(53, 132, 228, 0.25);
 }
+.card-working.card-selected {
+    background: linear-gradient(145deg, rgba(53, 132, 228, 0.28), rgba(34, 42, 60, 0.95));
+    box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.25), 0 0 18px rgba(53, 132, 228, 0.35);
+}
 .card-done {
     border: 1.5px solid #26a269;
     background: linear-gradient(145deg, rgba(38, 162, 105, 0.15), rgba(22, 34, 28, 0.95));
+}
+.card-done.card-selected {
+    background: linear-gradient(145deg, rgba(38, 162, 105, 0.25), rgba(30, 48, 38, 0.95));
+    box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.25), 0 0 14px rgba(38, 162, 105, 0.25);
 }
 
 /* Action Buttons */
