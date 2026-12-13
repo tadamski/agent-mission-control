@@ -11,6 +11,8 @@
 
 ## 🖥️ Visual Interface
 
+![Agent Mission Control HUD](data/amc-screenshot.png)
+
 ```text
 ┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │  [+ New Session]  [↺ Restore]  [🔔]                               Auto-Approve  [● ON ] [Until disarmed ▾]  — □ ✕  │
