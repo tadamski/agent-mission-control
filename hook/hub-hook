@@ -145,7 +145,7 @@ def main():
         except ValueError:
             pass
 
-    custom_name = os.environ.get("AGENT_HUB_SESSION") or native_data.get("session_name")
+    custom_name = os.environ.get("AGENT_HUB_SESSION")
     raw_sid = str(native_data.get("session_id") or "")
     is_hex_hash = len(raw_sid) >= 16 and all(c in "0123456789abcdefABCDEF-_" for c in raw_sid)
     session_id = custom_name or (raw_sid if raw_sid and not is_hex_hash else str(pid))

@@ -123,9 +123,11 @@ class SessionRegistry:
             s = self.sessions[session_id]
             s.pid = pid
             s.last_event_ts = time.time()
+            if agent_kind and agent_kind not in ("generic", "agent"):
+                s.agent_kind = agent_kind
             if name_locked and not s.name_locked:   # the first lock wins; a repeated register never undoes a rename
                 s.name, s.name_locked = name, True
-            elif name and not s.name_locked:
+            elif name and not s.name_locked and not s.name:
                 s.name = name
             if cwd: s.cwd = cwd
             if tty: s.tty = tty

@@ -19,40 +19,111 @@ from hud.state import HudStateClient
 from hud.window import HudWindow
 
 CUSTOM_CSS = b"""
+/* Soft Modern Dark Slate Canvas */
+window.background {
+    background-color: #1e1f26;
+}
+
+headerbar {
+    background-color: #1a1b22;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* Spatial Agent Cards */
 .spatial-card {
-    background-color: alpha(@card_bg_color, 0.95);
+    background: linear-gradient(145deg, #2b2c37, #23242e);
     border-radius: 12px;
-    border: 2px solid alpha(@borders, 0.4);
-    padding: 12px;
-    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
-    cursor: grab;
-    transition: box-shadow 120ms ease, border-color 120ms ease;
+    border: 1.5px solid rgba(255, 255, 255, 0.10);
+    padding: 10px 12px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+    transition: background 120ms ease, box-shadow 120ms ease;
 }
 .spatial-card:hover {
-    border-color: alpha(var(--accent-bg-color, #3584e4), 0.7);
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+    background: linear-gradient(145deg, #323340, #282935);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+.spatial-card:focus,
+.spatial-card:focus-visible,
+.spatial-card:focus-within {
+    outline: none;
 }
 .card-dragging {
-    cursor: grabbing;
     opacity: 0.92;
-    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.4);
-    border-color: var(--accent-bg-color, #3584e4);
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.6);
 }
 .card-waiting {
-    border-color: #e01b24;
-    background-color: alpha(#e01b24, 0.08);
+    border: 1.5px solid #e01b24;
+    background: linear-gradient(145deg, rgba(224, 27, 36, 0.22), rgba(38, 22, 26, 0.95));
+    box-shadow: 0 0 16px rgba(224, 27, 36, 0.35);
 }
 .card-working {
-    border-color: #3584e4;
-    background-color: alpha(#3584e4, 0.05);
+    border: 1.5px solid #3584e4;
+    background: linear-gradient(145deg, rgba(53, 132, 228, 0.18), rgba(24, 30, 42, 0.95));
+    box-shadow: 0 0 12px rgba(53, 132, 228, 0.25);
 }
 .card-done {
-    border-color: alpha(#26a269, 0.7);
-    background-color: alpha(#26a269, 0.04);
+    border: 1.5px solid #26a269;
+    background: linear-gradient(145deg, rgba(38, 162, 105, 0.15), rgba(22, 34, 28, 0.95));
+}
+
+/* Action Buttons */
+.card-btn {
+    min-width: 22px;
+    min-height: 22px;
+    border-radius: 6px;
+    padding: 3px 6px;
+    font-size: 0.9em;
+}
+.card-close-btn {
+    min-width: 18px;
+    min-height: 18px;
+    border-radius: 6px;
+    padding: 2px 4px;
+    font-size: 0.78em;
+    opacity: 0.55;
+}
+.card-close-btn:hover {
+    opacity: 1.0;
+    color: #e01b24;
+    background-color: rgba(224, 27, 36, 0.18);
+}
+.jump-btn-urgent {
+    background-color: #e01b24;
+    color: #ffffff;
+    font-weight: bold;
+}
+.jump-btn-urgent:hover {
+    background-color: #c01c28;
 }
 .dim-caption {
     font-size: 0.82em;
     opacity: 0.75;
+}
+
+/* Rich Monospace Terminal Peek Popover */
+.terminal-peek-window {
+    background: #181920;
+    border: 1px solid #323340;
+    border-radius: 10px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7);
+    padding: 12px;
+}
+.terminal-peek-header {
+    font-family: "IBM Plex Mono", "Source Code Pro", monospace;
+    font-size: 0.9em;
+    font-weight: 600;
+    color: #78a9ff;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #2d2e3a;
+    margin-bottom: 10px;
+}
+.terminal-peek-text,
+.terminal-peek-text text {
+    font-family: "IBM Plex Mono", "Source Code Pro", monospace;
+    font-size: 0.96em;
+    line-height: 1.45;
+    color: #e0e2e8;
+    background: transparent;
 }
 """
 
@@ -67,6 +138,7 @@ class AgentHudApp(Adw.Application):
 
     def do_startup(self):
         Adw.Application.do_startup(self)
+        self.hold()  # Keep daemon resident so the window and process persist
         self.state_client = HudStateClient()
 
         # Load Custom CSS
@@ -79,6 +151,7 @@ class AgentHudApp(Adw.Application):
         )
 
     def do_activate(self):
+        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
         if not self.window:
             self.window = HudWindow(self, self.state_client)
         self.window.present()

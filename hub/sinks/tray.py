@@ -52,7 +52,7 @@ class TrayManager:
                 AppIndicator3.IndicatorCategory.APPLICATION_STATUS,
             )
             self.indicator.set_status(AppIndicator3.IndicatorStatus.ACTIVE)
-            self.indicator.set_label("Auto OFF", "agent-hub")
+            self.indicator.set_label("Auto-Approve OFF", "agent-hub")
 
             self.menu = Gtk.Menu()
             self._rebuild_menu({})
@@ -95,7 +95,15 @@ class TrayManager:
                     icon_prefix = "◐"
                     status_desc = "Working"
 
-                label_text = f"{icon_prefix} [{agent_kind.upper()}] {name}  ({status_desc})"
+                kind_lower = str(agent_kind or "").lower()
+                if "bob" in kind_lower:
+                    kind_badge = "🤖 Bob"
+                elif "claude" in kind_lower or "anthropic" in kind_lower:
+                    kind_badge = "✳️ Claude"
+                else:
+                    kind_badge = "💻 Shell"
+
+                label_text = f"{icon_prefix} {kind_badge}: {name}  ({status_desc})"
                 item_session = Gtk.MenuItem(label=label_text)
                 item_session.connect("activate", lambda _, target_sid=sid: self.on_jump(target_sid) if self.on_jump else None)
                 self.menu.append(item_session)

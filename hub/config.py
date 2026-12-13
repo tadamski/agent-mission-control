@@ -14,7 +14,7 @@ REGISTRY_PATH = os.path.join(HUB_RUNTIME_DIR, "registry.json")
 POLICY_PATH = os.path.join(HUB_RUNTIME_DIR, "policy.json")
 AGENTS_CACHE_PATH = os.path.join(HUB_RUNTIME_DIR, "agents-cache.json")
 
-AUTO_APPROVE_DEFAULT_SECONDS = 8 * 3600  # default auto-approve duration; 0 = until disarmed (explicit opt-in only)
+AUTO_APPROVE_DEFAULT_SECONDS = 0         # default auto-approve duration: 0 = until disarmed
 AUTO_EXPIRY_WARN_SECONDS = 600           # warn once when this many seconds remain
 
 # Tab calibration (DECISIONS D6 exception, calibration path ONLY, never the jump path): when a session waits and its

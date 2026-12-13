@@ -217,7 +217,7 @@ class StateMachine:
             keep.ptyxis_tab = gone.ptyxis_tab
         if not gone.has_terminal() and gone.last_event_ts > keep.last_event_ts:
             # newer row of the same process that never saw a terminal: its name/status/summary/time are the latest
-            if not keep.name_locked:
+            if not keep.name_locked and not keep.name:
                 keep.name = gone.name
             keep.status = gone.status
             keep.summary = gone.summary or keep.summary

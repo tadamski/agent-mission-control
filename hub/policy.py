@@ -12,20 +12,17 @@ from typing import Optional, List, Dict, Callable
 from hub import config
 
 def format_auto(active: bool, remaining: int) -> str:
-    """Pure, shared by tray and HUD: 'Auto OFF' | 'Auto ON 7h12m' | 'Auto ON 42m' | 'Auto ON 20s' | 'Auto ON (no expiry)'.
-
-    remaining: seconds left; <0 = no expiry. Never blank.
-    """
+    """Pure, shared by tray and HUD: 'Auto-Approve OFF' | 'Auto-Approve ON' | 'Auto-Approve ON 7h12m' | 'Auto-Approve ON 42m'."""
     if not active:
-        return "Auto OFF"
-    if remaining < 0:
-        return "Auto ON (no expiry)"
+        return "Auto-Approve OFF"
+    if remaining <= 0:
+        return "Auto-Approve ON"
     if remaining < 60:
-        return f"Auto ON {max(1, remaining)}s"
+        return f"Auto-Approve ON {max(1, remaining)}s"
     minutes = (remaining + 59) // 60
     if minutes < 60:
-        return f"Auto ON {minutes}m"
-    return f"Auto ON {minutes // 60}h{minutes % 60:02d}m"
+        return f"Auto-Approve ON {minutes}m"
+    return f"Auto-Approve ON {minutes // 60}h{minutes % 60:02d}m"
 
 class PolicyManager:
     def __init__(self):

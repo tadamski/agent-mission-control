@@ -114,10 +114,12 @@ def reconcile_liveness(registry: SessionRegistry) -> List[Dict]:
                             agent_kind="claude",
                             cwd=c_cwd,
                             group=None,
-                            kind="agent"
+                            kind="agent",
+                            name=c_name,
+                            name_locked=False
                         )
-                    if not csess.name_locked:
-                        csess.name = c_name
+                    else:
+                        csess.agent_kind = "claude"
                     # If no active hook waits, map status from registry file
                     if csess.total_waits_count() == 0:
                         if c_status == "busy":

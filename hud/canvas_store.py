@@ -11,11 +11,11 @@ from typing import Dict, Tuple, Optional, List
 CONFIG_DIR = os.path.expanduser("~/.config/agent-hub")
 CANVAS_FILE = os.path.join(CONFIG_DIR, "canvas.json")
 
-CARD_WIDTH = 300
-CARD_HEIGHT = 160
-CARD_MARGIN_X = 24
-CARD_MARGIN_Y = 24
-INBOX_COLS = 5
+CARD_WIDTH = 240
+CARD_HEIGHT = 100
+CARD_MARGIN_X = 20
+CARD_MARGIN_Y = 20
+INBOX_COLS = 7
 
 class CanvasStore:
     def __init__(self, file_path: str = CANVAS_FILE):

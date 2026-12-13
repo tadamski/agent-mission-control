@@ -145,6 +145,7 @@ def launch_session(name: str = None, agent: str = "bob", cwd: str = None, comman
             "id": name,
             "pid": proc.pid,
             "name": name,
+            "name_locked": True,
             "group": "default",
             "cwd": cwd,
             "project_name": os.path.basename(cwd)
