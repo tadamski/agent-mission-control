@@ -9,6 +9,49 @@
 
 ---
 
+## 🖥️ Visual Interface
+
+```text
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│  [+ New Session]  [↺ Restore]  [🔔]                               Auto-Approve  [● ON ] [Until disarmed ▾]  — □ ✕  │
+├────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                                        │
+│   ┌───────────────────────────────┐     ┌───────────────────────────────┐     ┌───────────────────────────────┐        │
+│   │ ⚙️                     [BOB] ✕ │     │ ⚠️                  [CLAUDE] ✕ │     │ ✓                    [SHELL] ✕ │        │
+│   │ hub implementers              │     │ hub oracle                    │     │ wildfly testsuite             │        │
+│   │                               │     │ ⚠️ [PERMISSION] edit file...   │     │ ⚙️ mvn clean test             │        │
+│   │                    ✏️ 📁 👁️ 🚀 │     │                    ✏️ 📁 👁️ 🚀 │     │                    ✏️ 📁 👁️ 🚀 │        │
+│   └───────────────────────────────┘     └───────────────┬───────────────┘     └───────────────────────────────┘        │
+│                                                         │                                                              │
+│                                           ┌─────────────┴────────────────────────────────────────────────┐             │
+│                                           │ [CLAUDE] hub oracle  ·  PID 215704  ·  pts/2                 │             │
+│                                           │ 📁 /home/tomek/workspace/bob-notify-hub                   ✕ │             │
+│                                           ├──────────────────────────────────────────────────────────────┤             │
+│                                           │ 💬 Latest User Prompt:                                       │             │
+│                                           │   "Design the Chrome-style crash recovery state machine"     │             │
+│                                           │                                                              │             │
+│                                           │ 🤖 Latest Agent Reply:                                       │             │
+│                                           │   "Let's review the five gating invariants in canvas.json..."│             │
+│                                           │                                                              │             │
+│                                           │ ⚙️ Active Tools: apply_diff, execute_command                 │             │
+│                                           │ ▶ [16:42:10] Tool started: apply_diff (hud/window.py)        │             │
+│                                           │ ⚠️ [16:42:11] Permission requested: file edit                │             │
+│                                           └──────────────────────────────────────────────────────────────┘             │
+│                                                                                                                        │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Card Anatomy
+```text
+┌──────────────────────────────────────────────────────────┐
+│  [State Indicator]               [Brand Icon] [Close ✕]  │  ← Top Row: Status emblem (⚙️/⚠️/✓) & tab close
+│  Session Name Label (Full-Width)                         │  ← Middle Row: Unconstrained title text
+│  Status / Permission Subtitle     [✏️] [📁] [👁️] [🚀]    │  ← Bottom Row: Live info & 1-click jump/peek
+└──────────────────────────────────────────────────────────┘
+```
+
+---
+
 ## 🚀 Key Features
 
 - **Freeform 2D Spatial Canvas**: Arrange your active agent sessions and terminals across a smooth, persistent 2D grid. Cards automatically find non-overlapping slots and remember their exact `(x, y)` coordinates.

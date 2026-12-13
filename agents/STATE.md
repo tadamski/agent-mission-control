@@ -85,6 +85,14 @@ flowchart TD
   - **Bottom Row**: Summary / permission text on left, action buttons (`✏️`, `📁`, `👁️`, `🚀`) on right.
 - **Slot Allocation**: Geometric collision detection ensures new session cards automatically land in the first open, non-overlapping spot.
 
+```text
+┌──────────────────────────────────────────────────────────┐
+│  [State Indicator]               [Brand Icon] [Close ✕]  │  ← Top Row: Status emblem (⚙️/⚠️/✓) & tab close
+│  Session Name Label (Full-Width)                         │  ← Middle Row: Unconstrained title text
+│  Status / Permission Subtitle     [✏️] [📁] [👁️] [🚀]    │  ← Bottom Row: Live info & 1-click jump/peek
+└──────────────────────────────────────────────────────────┘
+```
+
 ### 3.3 Native 1-Click Tab Jumping
 - Uses AT-SPI to locate the Ptyxis window and focus the exact tab by name and UUID.
 - If uncalibrated, Jump button shows disabled with tooltip `"Tab not identified yet..."` (never fails silently).
