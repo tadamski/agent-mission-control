@@ -56,6 +56,19 @@ def validate_resume_id(kind: str, resume_id: Optional[str]) -> Optional[str]:
         return None
     return None
 
+def rects_intersect(cx: int, cy: int, cw: int, ch: int,
+                    min_rx: int, max_rx: int, min_ry: int, max_ry: int) -> bool:
+    """True if the card rect (cx, cy, cw, ch) overlaps or touches the marquee rect."""
+    return not (cx + cw < min_rx or cx > max_rx or cy + ch < min_ry or cy > max_ry)
+
+def clamp_group_offset(origins: Dict[str, Tuple[int, int]], offset_x: float, offset_y: float) -> Tuple[int, int]:
+    """Clamps a group drag offset so no card in the group moves to negative canvas coordinates."""
+    if not origins:
+        return (0, 0)
+    min_start_x = min(x for x, _ in origins.values())
+    min_start_y = min(y for _, y in origins.values())
+    return (int(max(-min_start_x, offset_x)), int(max(-min_start_y, offset_y)))
+
 def clean_proc_cwd(pid: int) -> Optional[str]:
     """Reads /proc/<pid>/cwd, strips ' (deleted)' suffix, and validates directory existence."""
     try:
@@ -208,6 +221,32 @@ class CanvasStore:
         entry["y"] = clamped_y
         entry["last_seen"] = now_iso
         self.save()
+
+    def save_positions(self, positions: Dict[str, Tuple[int, int]]):
+        """Persists several card coordinates with a single atomic write of canvas.json."""
+        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        changed = False
+        for name, (x, y) in positions.items():
+            if not name or not name.strip():
+                continue
+            name = name.strip()
+            entry = self.sessions.setdefault(name, {
+                "x": 0,
+                "y": 0,
+                "kind": "unknown",
+                "kind_source": "unknown",
+                "cwd": None,
+                "cwd_verified": False,
+                "resume_id": None,
+                "last_seen": now_iso,
+                "closed_by_user": False
+            })
+            entry["x"] = max(0, int(x))
+            entry["y"] = max(0, int(y))
+            entry["last_seen"] = now_iso
+            changed = True
+        if changed:
+            self.save()
 
     def sync_session_metadata(self, sdata: dict):
         """Records metadata (kind, cwd, resume_id, closed_by_user) strictly from observed live session data."""

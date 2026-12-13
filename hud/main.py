@@ -47,9 +47,19 @@ headerbar {
 .spatial-card:focus-within {
     outline: none;
 }
-.card-dragging {
-    opacity: 0.92;
-    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.6);
+.spatial-card.card-group-dragging {
+    opacity: 0.90;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.spatial-card.card-selected {
+    outline: 2px solid #3584e4;
+    outline-offset: -1px;
+    box-shadow: 0 4px 14px rgba(53, 132, 228, 0.25);
+}
+.selection-marquee {
+    background-color: rgba(53, 132, 228, 0.15);
+    border: 1.5px solid rgba(53, 132, 228, 0.75);
+    border-radius: 4px;
 }
 .card-waiting {
     border: 1.5px solid #e01b24;

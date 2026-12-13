@@ -12,7 +12,7 @@ import sys
 import time
 import math
 import threading
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional, Set, Tuple
 
 import gi
 gi.require_version("Gtk", "4.0")
@@ -25,7 +25,8 @@ from hub.backends import get_backend
 from hub.registry import is_tab_uuid
 from hub.registry import RegisteredSession
 from .state import HudStateClient, auto_state, auto_caption
-from .canvas_store import CanvasStore, CARD_WIDTH, CARD_HEIGHT, CARD_MARGIN_X, CARD_MARGIN_Y
+from .canvas_store import (CanvasStore, CARD_WIDTH, CARD_HEIGHT, CARD_MARGIN_X, CARD_MARGIN_Y,
+                           rects_intersect, clamp_group_offset)
 from .icons import create_agent_icon_widget
 from .path_completion import find_matching_directories, recent_workspaces
 
@@ -555,9 +556,17 @@ class SpatialCardWidget(Gtk.Box):
 
         self._current_x = 0
         self._current_y = 0
+        self._is_selected = False
 
         self._build_ui()
         self.update_data(sdata)
+
+    def set_selected(self, selected: bool):
+        self._is_selected = selected
+        if selected:
+            self.add_css_class("card-selected")
+        else:
+            self.remove_css_class("card-selected")
 
     def _build_ui(self):
         # 1. Top Header Row: State indicator on left, Brand Icon and Close Button on right
@@ -875,7 +884,12 @@ class HudWindow(Adw.ApplicationWindow):
         self.backend = get_backend()
         self.canvas_store = CanvasStore()
         self.card_widgets: Dict[str, SpatialCardWidget] = {}
-        self._dragging_name: Optional[str] = None
+        self._dragging_names: Set[str] = set()
+        self.selected_session_names: Set[str] = set()
+        self._drag_mode: Optional[str] = None  # "card_group" or "rubberband"
+        self._group_drag_origins: Dict[str, Tuple[int, int]] = {}
+        self._marquee_start: Tuple[int, int] = (0, 0)
+        self.marquee_widget: Optional[Gtk.Box] = None
 
         self.set_default_size(1280, 800)
         self.maximize()
@@ -1010,66 +1024,163 @@ class HudWindow(Adw.ApplicationWindow):
 
         self.header_bar.pack_end(auto_box)
 
+    def _refresh_selection_styles(self, selected: Optional[Set[str]] = None):
+        """Syncs the .card-selected CSS class on every card with the given (or committed) selection."""
+        names = self.selected_session_names if selected is None else selected
+        for name, card in self.card_widgets.items():
+            card.set_selected(name in names)
+
+    def _marquee_selection(self, rect: Tuple[int, int, int, int]) -> Set[str]:
+        """Committed selection extended with every card intersecting the marquee rect."""
+        min_x, max_x, min_y, max_y = rect
+        hit = {
+            name for name, card in self.card_widgets.items()
+            if rects_intersect(card._current_x, card._current_y, CARD_WIDTH, CARD_HEIGHT,
+                               min_x, max_x, min_y, max_y)
+        }
+        return self._marquee_base | hit
+
     def _setup_canvas_drag(self):
-        self._drag_target: Optional[SpatialCardWidget] = None
-        self._drag_start_card_x: int = 0
-        self._drag_start_card_y: int = 0
         self._drag_claimed: bool = False
+        self._drag_hit_card: Optional[SpatialCardWidget] = None
+        self._drag_additive: bool = False
+        self._marquee_base: Set[str] = set()
 
         drag = Gtk.GestureDrag()
         drag.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
 
+        def marquee_rect(offset_x, offset_y) -> Tuple[int, int, int, int]:
+            sx, sy = self._marquee_start
+            ex = max(0, int(sx + offset_x))
+            ey = max(0, int(sy + offset_y))
+            return (min(sx, ex), max(sx, ex), min(sy, ey), max(sy, ey))
+
         def on_drag_begin(gesture, start_x, start_y):
-            self._drag_target = None
+            self._drag_mode = None
             self._drag_claimed = False
+            self._drag_hit_card = None
+            self._group_drag_origins = {}
+            state = gesture.get_current_event_state()
+            self._drag_additive = bool(state & (Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.CONTROL_MASK))
+
             # Hit-test cards in reverse order (topmost first)
+            hit_card = None
             for card in reversed(list(self.card_widgets.values())):
                 cx = card._current_x
                 cy = card._current_y
                 if cx <= start_x <= cx + CARD_WIDTH and cy <= start_y <= cy + CARD_HEIGHT:
-                    self._drag_target = card
-                    self._drag_start_card_x = cx
-                    self._drag_start_card_y = cy
+                    hit_card = card
                     break
 
+            if hit_card is not None:
+                name = hit_card.session_name
+                if self._drag_additive:
+                    if name in self.selected_session_names:
+                        self.selected_session_names.discard(name)
+                    else:
+                        self.selected_session_names.add(name)
+                elif name not in self.selected_session_names:
+                    self.selected_session_names = {name}
+                self._refresh_selection_styles()
+                if name not in self.selected_session_names:
+                    return  # Toggled out of the selection: nothing to drag
+                self._drag_hit_card = hit_card
+                self._drag_mode = "card_group"
+                self._group_drag_origins = {
+                    n: (self.card_widgets[n]._current_x, self.card_widgets[n]._current_y)
+                    for n in self.selected_session_names if n in self.card_widgets
+                }
+            else:
+                if not self._drag_additive:
+                    self.selected_session_names = set()
+                self._drag_mode = "rubberband"
+                self._marquee_start = (int(start_x), int(start_y))
+                self._marquee_base = set(self.selected_session_names)
+                self._refresh_selection_styles()
+
         def on_drag_update(gesture, offset_x, offset_y):
-            if not self._drag_target:
+            if self._drag_mode is None:
                 return
 
             if not self._drag_claimed:
-                dist = math.hypot(offset_x, offset_y)
-                if dist >= 4.0:
-                    gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-                    self._drag_claimed = True
-                    self._dragging_name = self._drag_target.session_name
-                    self._drag_target.add_css_class("card-dragging")
+                if math.hypot(offset_x, offset_y) < 4.0:
+                    return
+                gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                self._drag_claimed = True
+                if self._drag_mode == "card_group":
+                    self._dragging_names = set(self._group_drag_origins)
+                    for name in self._dragging_names:
+                        self.card_widgets[name].add_css_class("card-group-dragging")
+                else:
+                    self.marquee_widget = Gtk.Box()
+                    self.marquee_widget.add_css_class("selection-marquee")
+                    self.marquee_widget.set_can_target(False)
+                    self.canvas.put(self.marquee_widget, *self._marquee_start)
 
-            if self._drag_claimed:
-                new_x = max(0, int(self._drag_start_card_x + offset_x))
-                new_y = max(0, int(self._drag_start_card_y + offset_y))
-                if new_x != self._drag_target._current_x or new_y != self._drag_target._current_y:
-                    self.canvas.move(self._drag_target, new_x, new_y)
-                    self._drag_target._current_x = new_x
-                    self._drag_target._current_y = new_y
+            if self._drag_mode == "card_group":
+                dx, dy = clamp_group_offset(self._group_drag_origins, offset_x, offset_y)
+                for name, (orig_x, orig_y) in self._group_drag_origins.items():
+                    card = self.card_widgets.get(name)
+                    if card is None:
+                        continue
+                    nx = orig_x + dx
+                    ny = orig_y + dy
+                    if nx != card._current_x or ny != card._current_y:
+                        self.canvas.move(card, nx, ny)
+                        card._current_x = nx
+                        card._current_y = ny
+            else:
+                rect = marquee_rect(offset_x, offset_y)
+                min_x, max_x, min_y, max_y = rect
+                self.marquee_widget.set_size_request(max(1, max_x - min_x), max(1, max_y - min_y))
+                self.canvas.move(self.marquee_widget, min_x, min_y)
+                self._refresh_selection_styles(self._marquee_selection(rect))
 
         def on_drag_end(gesture, offset_x, offset_y):
-            if self._drag_target:
-                self._drag_target.remove_css_class("card-dragging")
+            if self._drag_mode == "card_group":
+                for name in self._dragging_names:
+                    card = self.card_widgets.get(name)
+                    if card is not None:
+                        card.remove_css_class("card-group-dragging")
                 if self._drag_claimed:
-                    self.canvas_store.save_position(
-                        self._drag_target.session_name,
-                        self._drag_target._current_x,
-                        self._drag_target._current_y
-                    )
+                    self.canvas_store.save_positions({
+                        name: (self.card_widgets[name]._current_x, self.card_widgets[name]._current_y)
+                        for name in self._group_drag_origins if name in self.card_widgets
+                    })
                     self._recompute_canvas_size()
-            self._drag_target = None
-            self._dragging_name = None
+                elif not self._drag_additive and len(self.selected_session_names) > 1:
+                    # Plain click inside a multi-selection narrows it to the clicked card
+                    self.selected_session_names = {self._drag_hit_card.session_name}
+                    self._refresh_selection_styles()
+            elif self._drag_mode == "rubberband" and self._drag_claimed:
+                self.canvas.remove(self.marquee_widget)
+                self.marquee_widget = None
+                self.selected_session_names = self._marquee_selection(marquee_rect(offset_x, offset_y))
+                self._refresh_selection_styles()
+
+            self._drag_mode = None
+            self._group_drag_origins.clear()
+            self._dragging_names = set()
             self._drag_claimed = False
+            self._drag_hit_card = None
 
         drag.connect("drag-begin", on_drag_begin)
         drag.connect("drag-update", on_drag_update)
         drag.connect("drag-end", on_drag_end)
         self.canvas.add_controller(drag)
+
+        # Escape clears the selection. Bubble phase + EVENT_PROPAGATE so popovers, dialogs and
+        # text entries that handle Escape themselves keep priority.
+        esc_ctrl = Gtk.EventControllerKey()
+
+        def on_escape(controller, keyval, keycode, state):
+            if keyval == Gdk.KEY_Escape and self.selected_session_names:
+                self.selected_session_names = set()
+                self._refresh_selection_styles()
+            return Gdk.EVENT_PROPAGATE
+
+        esc_ctrl.connect("key-pressed", on_escape)
+        self.add_controller(esc_ctrl)
 
     def _on_new_session_clicked(self, btn):
         from ctl.agent_launch_impl import (new_tab, known_agents, validate_name, name_in_use, NewTabError)
@@ -1420,7 +1531,7 @@ class HudWindow(Adw.ApplicationWindow):
 
             if name in self.card_widgets:
                 card = self.card_widgets[name]
-                if name != self._dragging_name:
+                if name not in self._dragging_names:
                     card.update_data(s)
             else:
                 # Create and place new card
@@ -1441,9 +1552,10 @@ class HudWindow(Adw.ApplicationWindow):
 
         # Remove cards for dead sessions (unless currently dragging)
         for dead_name in list(self.card_widgets.keys()):
-            if dead_name not in live_names and dead_name != self._dragging_name:
+            if dead_name not in live_names and dead_name not in self._dragging_names:
                 card = self.card_widgets.pop(dead_name)
                 self.canvas.remove(card)
+                self.selected_session_names.discard(dead_name)
 
         self._recompute_canvas_size()
         self._check_restore_state(live_names)
