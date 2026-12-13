@@ -74,8 +74,33 @@ def filter_unmonitored(active: Dict[int, str], monitored_pids: Set[int],
     return [{"pid": pid, "kind": kind} for pid, kind in active.items()
             if pid not in monitored_pids and pid not in wrappers]
 
+def get_bob_active_pids() -> Set[int]:
+    """Reads ~/.bob/db/bob.db to find PIDs of Bob instances currently holding an active task lock."""
+    active_pids: Set[int] = set()
+    db_path = os.path.expanduser("~/.bob/db/bob.db")
+    if not os.path.exists(db_path):
+        return active_pids
+    try:
+        import sqlite3
+        import time
+        now_ms = int(time.time() * 1000)
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=0.5)
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT locked_by, lock_lease_until FROM tasks WHERE locked_by IS NOT NULL;")
+            for locked_by, lease_until in cur.fetchall():
+                if lease_until is None or lease_until > now_ms:
+                    for part in str(locked_by).split(":"):
+                        if part.isdigit():
+                            active_pids.add(int(part))
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    return active_pids
+
 def reconcile_liveness(registry: SessionRegistry) -> List[Dict]:
-    """Cleans up dead sessions, discovers Claude sessions, and returns unmonitored PIDs."""
+    """Cleans up dead sessions, discovers Claude sessions, reconciles Bob status, and returns unmonitored PIDs."""
     dead_sids = []
     registered_pids: Set[int] = set()
 
@@ -130,5 +155,16 @@ def reconcile_liveness(registry: SessionRegistry) -> List[Dict]:
                             csess.status = "IDLE"
             except Exception:
                 pass
+
+    # Reconcile Bob sessions status with ~/.bob/db/bob.db task lock leases
+    bob_active_pids = get_bob_active_pids()
+    for s in registry.sessions.values():
+        if s.agent_kind == "bob":
+            if s.total_waits_count() == 0:
+                is_working = (s.pid in bob_active_pids) or any(read_ppid(p) == s.pid for p in bob_active_pids)
+                if is_working:
+                    s.status = "WORKING"
+                else:
+                    s.status = "IDLE"
 
     return filter_unmonitored(find_active_agent_pids(), registered_pids)

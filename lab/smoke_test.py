@@ -48,6 +48,8 @@ FAIL = "✗ FAIL"
 
 def run_shim(agent: str, payload: dict, env_extra: dict = None) -> tuple:
     env = os.environ.copy()
+    env.pop("AGENT_HUB_SESSION", None)
+    env.pop("AGENT_HUB_GROUP", None)
     if env_extra:
         env.update(env_extra)
     shim_path = os.path.join(PROJECT_ROOT, "hook", "hub-hook")
