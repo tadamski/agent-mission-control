@@ -48,14 +48,15 @@ def _scope():
     return None
 
 
-def _register(sid, name, kind, agent_kind, event_type, summary):
+def _register(sid, name, kind, agent_kind, event_type, summary, resume_id=None, closed_by_user=False):
     cwd = os.getcwd()
     return _register_with_hub(config.SOCKET_PATH, {
         "schema_version": 2,
         "ts": time.time(),
         "agent": {"kind": agent_kind, "version": None},
         "session": {"id": sid, "pid": os.getpid(), "name": name, "name_locked": True, "kind": kind,
-                    "group": "default", "cwd": cwd, "project_name": os.path.basename(cwd)},
+                    "group": "default", "cwd": cwd, "project_name": os.path.basename(cwd),
+                    "resume_id": resume_id, "closed_by_user": closed_by_user},
         "terminal": {"tty": _tty(), "scope": _scope(),
                      "ptyxis_tab": (os.environ.get("PTYXIS_TAB") if is_tab_uuid(os.environ.get("PTYXIS_TAB")) else None)},
         "event": {"type": event_type, "tool": None, "summary": summary},
@@ -99,6 +100,7 @@ def main():
     group = ap.add_mutually_exclusive_group()
     group.add_argument("--agent")
     group.add_argument("--cmd")
+    ap.add_argument("--resume", help="Resume agent session by task UUID / session ID")
     args = ap.parse_args()
     try:
         name = validate_name(args.name)
@@ -110,13 +112,14 @@ def main():
         os.environ.pop(var, None)
 
     if args.agent:
+        agent_k = args.agent.lower()
         exe = shutil.which(args.agent)
         os.environ["AGENT_HUB_SESSION"] = name      # the hook keys its rows by this name: same row, no duplicate
-        ok = _register(name, name, "agent", args.agent, "manual_mark", None)
+        ok = _register(name, name, agent_k, agent_k, "manual_mark", None, resume_id=args.resume)
     elif args.cmd is not None:
         ok = _register(f"tab-{os.getpid()}", name, "shell-command", "shell-command", "activity", "running")
     else:
-        ok = _register(f"tab-{os.getpid()}", name, "manual", "manual", "manual_mark", "shell")
+        ok = _register(f"tab-{os.getpid()}", name, "shell", "shell", "manual_mark", "shell")
     if not ok:
         print("[mch] hub not reachable: this tab will not appear in the HUD", file=sys.stderr, flush=True)
 
@@ -124,6 +127,12 @@ def main():
 
     if args.agent:
         if exe:
+            if args.resume:
+                import re
+                if args.agent.lower() == "bob" and re.match(r"^[0-9a-f]{32}$", args.resume, re.I):
+                    os.execv(exe, [exe, "--resume", args.resume.lower()])
+                elif args.agent.lower() == "claude" and re.match(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", args.resume, re.I):
+                    os.execv(exe, [exe, "--resume", args.resume.lower()])
             os.execv(exe, [exe])
         print(f"[mch] agent '{args.agent}' not found on PATH", file=sys.stderr, flush=True)
     elif args.cmd is not None:

@@ -11,6 +11,7 @@ import os
 import socket
 import json
 import time
+import re
 
 def get_nested(d, path, default=None):
     if not d or not path:
@@ -149,8 +150,25 @@ def main():
     raw_sid = str(native_data.get("session_id") or "")
     is_hex_hash = len(raw_sid) >= 16 and all(c in "0123456789abcdefABCDEF-_" for c in raw_sid)
     session_id = custom_name or (raw_sid if raw_sid and not is_hex_hash else str(pid))
-    cwd = native_data.get("cwd") or os.getcwd()
+
+    cwd = native_data.get("cwd")
+    if not cwd:
+        try:
+            cwd = os.readlink(f"/proc/{ppid}/cwd")
+        except Exception:
+            cwd = os.getcwd()
     project_name = os.path.basename(cwd) if cwd else None
+
+    resume_id = None
+    if agent_kind == "bob":
+        if len(raw_sid) == 32 and all(c in "0123456789abcdefABCDEF" for c in raw_sid):
+            resume_id = raw_sid.lower()
+    elif agent_kind == "claude":
+        c_sid = str(native_data.get("sessionId") or raw_sid)
+        if len(c_sid) == 36 and re.match(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", c_sid, re.I):
+            resume_id = c_sid.lower()
+
+    closed_by_user = bool(native_event in ("SessionEnd", "session_end"))
 
     if custom_name:
         session_name = custom_name
@@ -228,7 +246,9 @@ def main():
             "name": session_name,
             "group": group_name,
             "cwd": cwd,
-            "project_name": project_name
+            "project_name": project_name,
+            "resume_id": resume_id,
+            "closed_by_user": closed_by_user
         },
         "terminal": {
             "tty": tty_path,

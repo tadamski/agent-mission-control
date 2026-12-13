@@ -87,7 +87,9 @@ class StateMachine:
             name=session_name,
             tty=tty, scope=scope, ptyxis_tab=ptyxis_tab, group=group,
             kitty_window_id=kitty_window_id, x11_win_id=x11_win_id,
-            kind=sess_kind, name_locked=bool(sess_data.get("name_locked"))
+            kind=sess_kind, name_locked=bool(sess_data.get("name_locked")),
+            resume_id=sess_data.get("resume_id"),
+            closed_by_user=bool(sess_data.get("closed_by_user", False))
         )
 
         session = self.fold_into_terminal_row(session)

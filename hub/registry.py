@@ -13,8 +13,22 @@ from typing import Dict, List, Optional
 from . import config
 
 _TAB_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_BOB_TASK_ID_RE = re.compile(r"^[0-9a-f]{32}$", re.I)
+_CLAUDE_SESSION_ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
 NAME_MAX = 80
+
+def validate_resume_id(agent_kind: Optional[str], resume_id: Optional[str]) -> Optional[str]:
+    """Validates resume_id format against agent kind. Returns normalized ID or None."""
+    if not resume_id or not isinstance(resume_id, str):
+        return None
+    resume_id = resume_id.strip()
+    k = (agent_kind or "").lower()
+    if k == "bob":
+        return resume_id.lower() if _BOB_TASK_ID_RE.match(resume_id) else None
+    elif k == "claude":
+        return resume_id.lower() if _CLAUDE_SESSION_ID_RE.match(resume_id) else None
+    return None
 
 def validate_name(name) -> str:
     """The user-chosen session name: non-empty, <= NAME_MAX chars, printable, no control chars/newlines.
@@ -61,6 +75,8 @@ class RegisteredSession:
     outstanding_waits: Dict[str, List[dict]] = field(default_factory=dict)
     name_locked: bool = False  # name chosen by the user (new-tab / rename): event-derived names never overwrite it
     summary: str = ""          # last one-line summary for non-agent rows (e.g. "finished (exit 0)")
+    resume_id: Optional[str] = None
+    closed_by_user: bool = False
 
     def has_terminal(self) -> bool:
         return bool(self.scope or self.tty or self.ptyxis_tab)
@@ -91,7 +107,9 @@ class SessionRegistry:
                       kitty_window_id: Optional[int] = None,
                       x11_win_id: Optional[int] = None,
                       kind: str = "agent",
-                      name_locked: bool = False) -> RegisteredSession:
+                      name_locked: bool = False,
+                      resume_id: Optional[str] = None,
+                      closed_by_user: bool = False) -> RegisteredSession:
         if not name or not name.strip():
             name = session_id if not session_id.isdigit() else (os.path.basename(cwd) if cwd else f"{agent_kind}-{pid}")
         name = name.strip()
@@ -117,7 +135,9 @@ class SessionRegistry:
                 status="WORKING",
                 last_event_ts=time.time(),
                 outstanding_waits={},
-                name_locked=name_locked
+                name_locked=name_locked,
+                resume_id=validate_resume_id(agent_kind, resume_id),
+                closed_by_user=closed_by_user
             )
         else:
             s = self.sessions[session_id]
@@ -136,6 +156,11 @@ class SessionRegistry:
             if group: s.group = group
             if kitty_window_id: s.kitty_window_id = kitty_window_id
             if x11_win_id: s.x11_win_id = x11_win_id
+            valid_res_id = validate_resume_id(s.agent_kind or agent_kind, resume_id)
+            if valid_res_id:
+                s.resume_id = valid_res_id
+            if closed_by_user:
+                s.closed_by_user = True
         return self.sessions[session_id]
 
     def find_superseded(self, session: RegisteredSession) -> List[str]:

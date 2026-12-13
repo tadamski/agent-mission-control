@@ -74,12 +74,12 @@ def filter_unmonitored(active: Dict[int, str], monitored_pids: Set[int],
     return [{"pid": pid, "kind": kind} for pid, kind in active.items()
             if pid not in monitored_pids and pid not in wrappers]
 
-def get_bob_active_pids() -> Set[int]:
-    """Reads ~/.bob/db/bob.db to find PIDs of Bob instances currently holding an active task lock."""
-    active_pids: Set[int] = set()
+def get_bob_active_tasks() -> Dict[int, str]:
+    """Reads ~/.bob/db/bob.db to find PIDs and active task IDs of Bob instances holding task locks."""
+    active_tasks: Dict[int, str] = {}
     db_path = os.path.expanduser("~/.bob/db/bob.db")
     if not os.path.exists(db_path):
-        return active_pids
+        return active_tasks
     try:
         import sqlite3
         import time
@@ -87,17 +87,21 @@ def get_bob_active_pids() -> Set[int]:
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=0.5)
         try:
             cur = conn.cursor()
-            cur.execute("SELECT locked_by, lock_lease_until FROM tasks WHERE locked_by IS NOT NULL;")
-            for locked_by, lease_until in cur.fetchall():
+            cur.execute("SELECT id, locked_by, lock_lease_until FROM tasks WHERE locked_by IS NOT NULL;")
+            for task_id, locked_by, lease_until in cur.fetchall():
                 if lease_until is None or lease_until > now_ms:
                     for part in str(locked_by).split(":"):
                         if part.isdigit():
-                            active_pids.add(int(part))
+                            active_tasks[int(part)] = str(task_id)
         finally:
             conn.close()
     except Exception:
         pass
-    return active_pids
+    return active_tasks
+
+def get_bob_active_pids() -> Set[int]:
+    """Reads ~/.bob/db/bob.db to find PIDs of Bob instances currently holding an active task lock."""
+    return set(get_bob_active_tasks().keys())
 
 def reconcile_liveness(registry: SessionRegistry) -> List[Dict]:
     """Cleans up dead sessions, discovers Claude sessions, reconciles Bob status, and returns unmonitored PIDs."""
@@ -139,12 +143,16 @@ def reconcile_liveness(registry: SessionRegistry) -> List[Dict]:
                             agent_kind="claude",
                             cwd=c_cwd,
                             group=None,
-                            kind="agent",
+                            kind="claude",
                             name=c_name,
-                            name_locked=False
+                            name_locked=False,
+                            resume_id=c_sid
                         )
                     else:
                         csess.agent_kind = "claude"
+                        csess.kind = "claude"
+                        csess.cwd = c_cwd
+                        csess.resume_id = c_sid
                     # If no active hook waits, map status from registry file
                     if csess.total_waits_count() == 0:
                         if c_status == "busy":
@@ -157,12 +165,19 @@ def reconcile_liveness(registry: SessionRegistry) -> List[Dict]:
                 pass
 
     # Reconcile Bob sessions status with ~/.bob/db/bob.db task lock leases
-    bob_active_pids = get_bob_active_pids()
+    bob_active_tasks = get_bob_active_tasks()
     for s in registry.sessions.values():
         if s.agent_kind == "bob":
+            matching_task_id = bob_active_tasks.get(s.pid)
+            if not matching_task_id:
+                for p, tid in bob_active_tasks.items():
+                    if read_ppid(p) == s.pid:
+                        matching_task_id = tid
+                        break
+            if matching_task_id:
+                s.resume_id = matching_task_id
             if s.total_waits_count() == 0:
-                is_working = (s.pid in bob_active_pids) or any(read_ppid(p) == s.pid for p in bob_active_pids)
-                if is_working:
+                if matching_task_id is not None:
                     s.status = "WORKING"
                 else:
                     s.status = "IDLE"
