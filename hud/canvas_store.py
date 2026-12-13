@@ -230,17 +230,21 @@ class CanvasStore:
         elif pid and isinstance(pid, int) and pid > 0:
             verified_cwd = clean_proc_cwd(pid)
 
-        entry = self.sessions.setdefault(name, {
-            "x": CARD_MARGIN_X,
-            "y": CARD_MARGIN_Y,
-            "kind": kind,
-            "kind_source": kind_source,
-            "cwd": verified_cwd,
-            "cwd_verified": bool(verified_cwd is not None),
-            "resume_id": None,
-            "last_seen": now_iso,
-            "closed_by_user": False
-        })
+        if name not in self.sessions:
+            entry = {
+                "x": None,
+                "y": None,
+                "kind": kind,
+                "kind_source": kind_source,
+                "cwd": verified_cwd,
+                "cwd_verified": bool(verified_cwd is not None),
+                "resume_id": None,
+                "last_seen": now_iso,
+                "closed_by_user": False
+            }
+            self.sessions[name] = entry
+        else:
+            entry = self.sessions[name]
 
         if kind != "unknown":
             entry["kind"] = kind
@@ -281,8 +285,8 @@ class CanvasStore:
         if not name:
             return None
         c = self.sessions.get(name.strip())
-        if c:
-            return (c["x"], c["y"])
+        if c and c.get("x") is not None and c.get("y") is not None:
+            return (int(c["x"]), int(c["y"]))
         return None
 
     def get_restorable_sessions(self) -> List[Dict[str, Any]]:
@@ -309,24 +313,40 @@ class CanvasStore:
         return res
 
     def allocate_slot_for_session(self, name: str, existing_placed: Dict[str, Tuple[int, int]]) -> Tuple[int, int]:
-        """Returns saved coordinate or computes an unoccupied grid slot in the inbox area."""
+        """Returns saved coordinate if already placed, or finds the first non-overlapping free slot on the canvas."""
         pos = self.get_position(name)
         if pos is not None:
             return pos
 
-        occupied_slots = set()
-        for px, py in existing_placed.values():
-            col = round((px - CARD_MARGIN_X) / (CARD_WIDTH + CARD_MARGIN_X))
-            row = round((py - CARD_MARGIN_Y) / (CARD_HEIGHT + CARD_MARGIN_Y))
-            if col >= 0 and row >= 0:
-                occupied_slots.add((col, row))
+        def overlaps(x1: int, y1: int, x2: int, y2: int) -> bool:
+            return not (x1 + CARD_WIDTH + CARD_MARGIN_X <= x2 or
+                        x2 + CARD_WIDTH + CARD_MARGIN_X <= x1 or
+                        y1 + CARD_HEIGHT + CARD_MARGIN_Y <= y2 or
+                        y2 + CARD_HEIGHT + CARD_MARGIN_Y <= y1)
 
         slot_idx = 0
         while True:
             col = slot_idx % INBOX_COLS
             row = slot_idx // INBOX_COLS
-            if (col, row) not in occupied_slots:
-                x = CARD_MARGIN_X + col * (CARD_WIDTH + CARD_MARGIN_X)
-                y = CARD_MARGIN_Y + row * (CARD_HEIGHT + CARD_MARGIN_Y)
-                return (x, y)
+            cand_x = CARD_MARGIN_X + col * (CARD_WIDTH + CARD_MARGIN_X)
+            cand_y = CARD_MARGIN_Y + row * (CARD_HEIGHT + CARD_MARGIN_Y)
+
+            # Check geometric collision with all currently placed cards
+            if not any(overlaps(cand_x, cand_y, px, py) for px, py in existing_placed.values()):
+                now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                entry = self.sessions.setdefault(name, {
+                    "x": cand_x,
+                    "y": cand_y,
+                    "kind": "unknown",
+                    "kind_source": "unknown",
+                    "cwd": None,
+                    "cwd_verified": False,
+                    "resume_id": None,
+                    "last_seen": now_iso,
+                    "closed_by_user": False
+                })
+                entry["x"] = cand_x
+                entry["y"] = cand_y
+                self.save()
+                return (cand_x, cand_y)
             slot_idx += 1
