@@ -269,6 +269,14 @@ class CanvasStore:
             self.sessions[name]["last_seen"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             self.save()
 
+    def delete_session(self, name: str):
+        if not name:
+            return
+        name = name.strip()
+        if name in self.sessions:
+            del self.sessions[name]
+            self.save()
+
     def get_position(self, name: str) -> Optional[Tuple[int, int]]:
         if not name:
             return None
@@ -281,13 +289,11 @@ class CanvasStore:
         """Returns sessions eligible for crash recovery according to Chrome crash rule:
 
         Must be:
-        1. closed_by_user is False
+        1. closed_by_user is False (not cleanly closed by user)
         2. kind_source == 'observed'
         3. cwd_verified is True and cwd is not None
         4. kind in ('bob', 'claude', 'shell')
-        5. was active within SHUTDOWN_ALIVE_WINDOW_SECONDS (90s) of last_saved
         """
-        last_saved_ts = parse_iso_ts(self.last_saved) or time.time()
         res = []
         for name, item in self.sessions.items():
             if item.get("closed_by_user", False):
@@ -297,11 +303,6 @@ class CanvasStore:
             if not item.get("cwd_verified", False) or not item.get("cwd"):
                 continue
             if item.get("kind") not in ("bob", "claude", "shell"):
-                continue
-
-            last_seen_ts = parse_iso_ts(item.get("last_seen"))
-            # Must have been alive when AMC last saved state (within 90s window)
-            if last_saved_ts - last_seen_ts > SHUTDOWN_ALIVE_WINDOW_SECONDS:
                 continue
 
             res.append({"name": name, **item})

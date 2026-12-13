@@ -89,7 +89,9 @@ def get_agent_texture(kind: str, name: str = "") -> Optional[Gdk.Texture]:
         print(f"[Icons] Error loading icon texture for {cache_key}: {e}")
         return None
 
-def create_agent_icon_widget(kind: str, name: str = "", pixel_size: int = 24) -> Gtk.Widget:
+def create_agent_icon_widget(kind: str, name: str = "", pixel_size: int = 24, size: Optional[int] = None) -> Gtk.Widget:
+    if size is not None:
+        pixel_size = size
     tex = get_agent_texture(kind, name)
     k_lower = (kind or "").strip().lower()
     n_lower = (name or "").strip().lower()

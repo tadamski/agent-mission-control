@@ -120,5 +120,52 @@ class TestCanvasStoreV3(unittest.TestCase):
         self.assertEqual(len(store.get_restorable_sessions()), 0)
 
 
+    def test_delete_session(self):
+        store = CanvasStore(self.canvas_file)
+        store.sync_session_metadata({
+            "name": "test-to-delete",
+            "name_locked": True,
+            "agent_kind": "shell",
+            "cwd": self.temp_dir,
+        })
+        self.assertIn("test-to-delete", store.sessions)
+        store.delete_session("test-to-delete")
+        self.assertNotIn("test-to-delete", store.sessions)
+
+    def test_new_tab_argv_with_resume(self):
+        from unittest.mock import patch
+        from ctl.agent_launch_impl import new_tab
+
+        with patch("subprocess.Popen") as mock_popen, \
+             patch("ctl.agent_launch_impl.known_agents", return_value=["bob", "claude"]), \
+             patch("ctl.agent_launch_impl.name_in_use", return_value=False):
+            mock_proc = mock_popen.return_value
+            mock_proc.wait.return_value = 0
+
+            # Bob with resume
+            new_tab("test-bob", cwd=self.temp_dir, agent="bob", resume_id="3c7added5e6e586cda15e5f29d716834")
+            call_args = mock_popen.call_args[0][0]
+            self.assertIn("--agent", call_args)
+            self.assertIn("bob", call_args)
+            self.assertIn("--resume", call_args)
+            self.assertIn("3c7added5e6e586cda15e5f29d716834", call_args)
+
+            # Claude with resume
+            new_tab("test-claude", cwd=self.temp_dir, agent="claude", resume_id="3b04fa5e-b86b-432a-b614-5b955c611580")
+            call_args = mock_popen.call_args[0][0]
+            self.assertIn("--agent", call_args)
+            self.assertIn("claude", call_args)
+            self.assertIn("--resume", call_args)
+            self.assertIn("3b04fa5e-b86b-432a-b614-5b955c611580", call_args)
+
+            # Shell without resume
+            new_tab("test-shell", cwd=self.temp_dir)
+            call_args = mock_popen.call_args[0][0]
+            self.assertIn("--name", call_args)
+            self.assertIn("test-shell", call_args)
+            self.assertNotIn("--agent", call_args)
+            self.assertNotIn("--resume", call_args)
+
+
 if __name__ == "__main__":
     unittest.main()

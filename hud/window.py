@@ -896,6 +896,17 @@ class HudWindow(Adw.ApplicationWindow):
 
         self._build_header_controls()
 
+        # Restore Banner (Adw.Banner - Chrome-style Crash Recovery)
+        self.restore_banner = Adw.Banner()
+        self.restore_banner.set_button_label("Restore")
+        self.restore_banner.set_use_markup(False)
+        self.restore_banner.set_revealed(False)
+        self.restore_banner.connect("button-clicked", self._on_restore_clicked)
+        main_box.append(self.restore_banner)
+
+        self._restore_candidates: List[Dict[str, Any]] = []
+        self._banner_dismissed: bool = False
+
         # Scrolled Canvas Area
         self.scrolled = Gtk.ScrolledWindow()
         self.scrolled.set_vexpand(True)
@@ -910,11 +921,16 @@ class HudWindow(Adw.ApplicationWindow):
         # Attach Unified Canvas Drag Controller (stationary parent space = zero jitter)
         self._setup_canvas_drag()
 
-        # Setup Ctrl+N Shortcut
+        # Setup Ctrl+N Shortcut (New Session)
         shortcut_ctrl = Gtk.ShortcutController()
         trigger = Gtk.ShortcutTrigger.parse_string("<Control>n")
         action = Gtk.CallbackAction.new(lambda w, a: (self._on_new_session_clicked(None), True)[1])
         shortcut_ctrl.add_shortcut(Gtk.Shortcut.new(trigger, action))
+
+        # Setup Ctrl+Shift+R Shortcut (Restore Session)
+        trigger_restore = Gtk.ShortcutTrigger.parse_string("<Control><Shift>r")
+        action_restore = Gtk.CallbackAction.new(lambda w, a: (self._on_restore_clicked(None), True)[1])
+        shortcut_ctrl.add_shortcut(Gtk.Shortcut.new(trigger_restore, action_restore))
         self.add_controller(shortcut_ctrl)
 
         # Subscribe to state changes
@@ -937,17 +953,17 @@ class HudWindow(Adw.ApplicationWindow):
         self.new_btn.connect("clicked", self._on_new_session_clicked)
         self.header_bar.pack_start(self.new_btn)
 
-        # [↺ Restore Layout] Button
+        # [↺ Restore] Button (Always available in header)
         self.restore_btn = Gtk.Button()
         restore_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         restore_icon = Gtk.Image.new_from_icon_name("view-refresh-symbolic")
-        restore_label = Gtk.Label(label="Restore Layout")
+        restore_label = Gtk.Label(label="Restore")
         restore_box.append(restore_icon)
         restore_box.append(restore_label)
         self.restore_btn.set_child(restore_box)
-        self.restore_btn.set_tooltip_text("Preview and restore saved session tabs")
+        self.restore_btn.set_tooltip_text("Restore previous unclosed session tabs (Ctrl+Shift+R)")
         self.restore_btn.add_css_class("flat")
-        self.restore_btn.connect("clicked", self._on_restore_layout_clicked)
+        self.restore_btn.connect("clicked", self._on_restore_clicked)
         self.header_bar.pack_start(self.restore_btn)
 
         # Sound Toggle Button
@@ -1250,15 +1266,8 @@ class HudWindow(Adw.ApplicationWindow):
 
         browse_btn.connect("clicked", on_browse_clicked)
 
-        def on_type_changed(dd, param):
-            chosen = types[dd.get_selected()]
-            cmd_entry.set_visible(chosen == "Command")
-
-        type_dd.connect("notify::selected", on_type_changed)
-
         box.append(name_entry)
         box.append(type_dd)
-        box.append(cmd_entry)
         box.append(cwd_box)
         dlg.set_extra_child(box)
 
@@ -1278,173 +1287,22 @@ class HudWindow(Adw.ApplicationWindow):
                 return
 
             chosen = types[type_dd.get_selected()]
-            if chosen == "Command":
+            if chosen == "Shell":
                 agent = None
-                cmd = cmd_entry.get_text().strip()
-                if not cmd:
-                    self.show_toast("Not created: command cannot be empty")
-                    return
-            elif chosen == "Shell":
-                agent = None
-                cmd = None
             else:
                 agent = chosen.split("Agent: ", 1)[1]
-                cmd = None
 
             raw_cwd = cwd_entry.get_text().strip()
             cwd = os.path.expanduser(raw_cwd) if raw_cwd else None
 
             try:
-                new_tab(name=name, cwd=cwd, agent=agent, command=cmd)
+                new_tab(name=name, cwd=cwd, agent=agent)
                 self.show_toast(f"Opened tab '{name}'")
             except NewTabError as e:
                 self.show_toast(f"Could not open tab: {e}")
 
         dlg.connect("response", on_response)
         dlg.present(self)
-
-    def _on_restore_layout_clicked(self, _btn):
-        saved = self.canvas_store.get_restorable_sessions()
-        if not saved:
-            self.show_toast("No saved sessions found in layout manifest.")
-            return
-
-        live_names = set(self.state_client.sessions.keys()) | {
-            s.get("name") for s in self.state_client.sessions.values() if s.get("name")
-        }
-
-        dialog = Adw.Window()
-        dialog.set_transient_for(self)
-        dialog.set_modal(True)
-        dialog.set_default_size(520, 440)
-        dialog.set_title("Restore Session Layout")
-
-        main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        dialog.set_content(main_box)
-
-        hb = Adw.HeaderBar()
-        hb.set_show_end_title_buttons(False)
-        hb.set_show_start_title_buttons(False)
-
-        cancel_btn = Gtk.Button(label="Cancel")
-        cancel_btn.connect("clicked", lambda _: dialog.close())
-        hb.pack_start(cancel_btn)
-
-        restore_action_btn = Gtk.Button(label="Restore")
-        restore_action_btn.add_css_class("suggested-action")
-        hb.pack_end(restore_action_btn)
-        main_box.append(hb)
-
-        # Instructions banner
-        banner_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        banner_box.set_margin_start(16)
-        banner_box.set_margin_end(16)
-        banner_box.set_margin_top(12)
-        banner_box.set_margin_bottom(8)
-        title_lbl = Gtk.Label(label="Select Saved Sessions to Launch:")
-        title_lbl.set_halign(Gtk.Align.START)
-        title_lbl.add_css_class("heading")
-        banner_box.append(title_lbl)
-        desc_lbl = Gtk.Label(label="Tabs will be launched sequentially with their saved coordinates and directories.")
-        desc_lbl.set_halign(Gtk.Align.START)
-        desc_lbl.add_css_class("dim-caption")
-        banner_box.append(desc_lbl)
-        main_box.append(banner_box)
-
-        # Scrolled List of Sessions
-        scroller = Gtk.ScrolledWindow()
-        scroller.set_vexpand(True)
-        scroller.set_margin_start(16)
-        scroller.set_margin_end(16)
-        scroller.set_margin_bottom(16)
-
-        list_box = Gtk.ListBox()
-        list_box.add_css_class("boxed-list")
-        list_box.set_selection_mode(Gtk.SelectionMode.NONE)
-        scroller.set_child(list_box)
-        main_box.append(scroller)
-
-        checkboxes = []  # list of (Gtk.CheckButton, session_dict, is_live)
-
-        for item in saved:
-            name = item["name"]
-            kind = item.get("kind", "agent")
-            cwd = item.get("cwd", "/home/tomek")
-            is_live = name in live_names
-
-            row = Adw.ActionRow()
-            row.set_title(name)
-            subtitle = f"📁 {cwd}"
-            if is_live:
-                subtitle += "  ·  ● Already Running"
-            row.set_subtitle(subtitle)
-
-            chk = Gtk.CheckButton()
-            chk.set_valign(Gtk.Align.CENTER)
-            if is_live:
-                chk.set_active(False)
-                chk.set_sensitive(False)
-            else:
-                chk.set_active(True)
-                chk.set_sensitive(True)
-
-            row.add_prefix(chk)
-
-            # Agent Kind icon prefix
-            kind_icon = create_agent_icon_widget(kind, name=name, pixel_size=20)
-            kind_icon.set_valign(Gtk.Align.CENTER)
-            row.add_suffix(kind_icon)
-
-            list_box.append(row)
-            checkboxes.append((chk, item, is_live))
-
-        def update_restore_button_label():
-            count = sum(1 for chk, _, is_live in checkboxes if chk.get_active() and not is_live)
-            restore_action_btn.set_label(f"Restore ({count})" if count > 0 else "Restore")
-            restore_action_btn.set_sensitive(count > 0)
-
-        for chk, _, is_live in checkboxes:
-            if not is_live:
-                chk.connect("toggled", lambda _: update_restore_button_label())
-
-        update_restore_button_label()
-
-        def on_do_restore(_b):
-            to_launch = [item for chk, item, is_live in checkboxes if chk.get_active() and not is_live]
-            dialog.close()
-            if not to_launch:
-                return
-
-            self.show_toast(f"Restoring {len(to_launch)} session tab(s)...")
-
-            def worker():
-                ctl_dir = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-                agentctl_path = os.path.join(ctl_dir, "ctl", "agentctl")
-                for s in to_launch:
-                    s_name = s["name"]
-                    s_cwd = s.get("cwd") or os.path.expanduser("~")
-                    s_kind = str(s.get("kind", "bob")).lower()
-                    s_cmd = s.get("command")
-
-                    args = [sys.executable, agentctl_path, "new-tab", "--name", s_name, "--cwd", s_cwd]
-                    if s_cmd:
-                        args += ["--cmd", str(s_cmd)]
-                    elif "claude" in s_kind or "anthropic" in s_kind:
-                        args += ["--agent", "claude"]
-                    elif "bob" in s_kind:
-                        args += ["--agent", "bob"]
-
-                    try:
-                        subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    except Exception as e:
-                        print(f"[Restore] Error spawning {s_name}: {e}")
-
-                    time.sleep(0.5)  # Stagger launches by 500ms
-
-            threading.Thread(target=worker, daemon=True).start()
-
-        restore_action_btn.connect("clicked", on_do_restore)
-        dialog.present()
 
     def _on_rename_clicked(self, btn, sdata: dict):
         from ctl.agent_launch_impl import validate_name, NewTabError
@@ -1576,6 +1434,198 @@ class HudWindow(Adw.ApplicationWindow):
                 self.canvas.remove(card)
 
         self._recompute_canvas_size()
+        self._check_restore_state(live_names)
+
+    def _check_restore_state(self, live_names: set):
+        """Discovers restorable sessions dynamically. Shows banner if sessions crashed unexpectedly."""
+        restorable = self.canvas_store.get_restorable_sessions()
+        candidates = [s for s in restorable if s.get("name") and s["name"] not in live_names]
+        self._restore_candidates = candidates
+
+        if hasattr(self, "restore_btn"):
+            self.restore_btn.set_sensitive(len(candidates) > 0)
+
+        if candidates and not self._banner_dismissed:
+            names_list = [c["name"] for c in candidates]
+            if len(names_list) <= 3:
+                names_str = ", ".join(names_list)
+            else:
+                names_str = ", ".join(names_list[:3]) + f" and {len(names_list) - 3} more"
+            self.restore_banner.set_title(
+                f"Restore previous session? {len(candidates)} tab(s) available: {names_str}"
+            )
+            self.restore_banner.set_revealed(True)
+        else:
+            self.restore_banner.set_revealed(False)
+
+    def _on_restore_clicked(self, _source=None):
+        live_names = set(self.state_client.sessions.keys()) | {
+            s.get("name") for s in self.state_client.sessions.values() if s.get("name")
+        }
+        restorable = self.canvas_store.get_restorable_sessions()
+        candidates = [s for s in restorable if s.get("name") and s["name"] not in live_names]
+
+        if not candidates:
+            self.restore_banner.set_revealed(False)
+            self.show_toast("No saved sessions available to restore.")
+            return
+
+        self._restore_candidates = candidates
+
+        dlg = Adw.AlertDialog(
+            heading="Restore Previous Session",
+            body="Select tabs to restore to their working directories and conversations:"
+        )
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("dismiss", "Dismiss")
+        dlg.add_response("restore", "Confirm Restore")
+        dlg.set_response_appearance("restore", Adw.ResponseAppearance.SUGGESTED)
+        dlg.set_default_response("restore")
+        dlg.set_close_response("cancel")
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_min_content_height(160)
+        scrolled.set_max_content_height(340)
+        scrolled.set_propagate_natural_height(True)
+
+        list_box = Gtk.ListBox()
+        list_box.add_css_class("boxed-list")
+        list_box.set_selection_mode(Gtk.SelectionMode.NONE)
+
+        checks = []
+        for c in self._restore_candidates:
+            row = Gtk.ListBoxRow()
+            r_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            r_box.set_margin_top(8)
+            r_box.set_margin_bottom(8)
+            r_box.set_margin_start(10)
+            r_box.set_margin_end(10)
+
+            chk = Gtk.CheckButton()
+            chk.set_active(True)
+            r_box.append(chk)
+            checks.append((chk, c))
+
+            kind = c.get("kind", "shell")
+            icon = create_agent_icon_widget(kind, name=c.get("name", ""), pixel_size=24)
+            r_box.append(icon)
+
+            v_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            v_box.set_hexpand(True)
+
+            title_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            name_lbl = Gtk.Label(label=c.get("name", "session"), xalign=0)
+            name_lbl.add_css_class("heading")
+            title_box.append(name_lbl)
+
+            kind_badge = Gtk.Label(label=kind.upper())
+            kind_badge.add_css_class("dim-caption")
+            title_box.append(kind_badge)
+            v_box.append(title_box)
+
+            cwd = c.get("cwd", "")
+            if cwd:
+                cwd_lbl = Gtk.Label(label=cwd, xalign=0)
+                cwd_lbl.add_css_class("dim-caption")
+                cwd_lbl.set_ellipsize(Pango.EllipsizeMode.START)
+                v_box.append(cwd_lbl)
+
+            res_id = c.get("resume_id")
+            if res_id:
+                res_lbl = Gtk.Label(label=f"Resume: {res_id[:16]}…", xalign=0)
+                res_lbl.add_css_class("dim-caption")
+                v_box.append(res_lbl)
+
+            r_box.append(v_box)
+
+            # Forget / Delete button
+            forget_btn = Gtk.Button.new_from_icon_name("user-trash-symbolic")
+            forget_btn.add_css_class("flat")
+            forget_btn.set_tooltip_text("Forget this saved session")
+            forget_btn.set_valign(Gtk.Align.CENTER)
+
+            def make_forget_cb(target_row, target_cand):
+                def on_forget(_btn):
+                    self.canvas_store.delete_session(target_cand["name"])
+                    list_box.remove(target_row)
+                    checks[:] = [pair for pair in checks if pair[1]["name"] != target_cand["name"]]
+                    self.show_toast(f"Removed '{target_cand['name']}' from saved sessions")
+                    if not checks:
+                        dlg.close()
+                        self.restore_banner.set_revealed(False)
+                        if hasattr(self, "restore_btn"):
+                            self.restore_btn.set_sensitive(False)
+                return on_forget
+
+            forget_btn.connect("clicked", make_forget_cb(row, c))
+            r_box.append(forget_btn)
+
+            row.set_child(r_box)
+            list_box.append(row)
+
+        scrolled.set_child(list_box)
+        box.append(scrolled)
+        dlg.set_extra_child(box)
+
+        def on_response(dialog, response_id):
+            if response_id == "dismiss":
+                self.restore_banner.set_revealed(False)
+                self._banner_dismissed = True
+                return
+            if response_id != "restore":
+                return
+
+            selected = [cand for chk, cand in checks if chk.get_active()]
+            unselected = [cand for chk, cand in checks if not chk.get_active()]
+            self.restore_banner.set_revealed(False)
+            self._banner_dismissed = True
+
+            # Mark any unchecked candidates as closed so they never linger as zombie restore prompts
+            for u in unselected:
+                self.canvas_store.mark_closed_by_user(u["name"], True)
+
+            if not selected:
+                self.show_toast("No tabs selected for restore")
+                return
+
+            from ctl.agent_launch_impl import new_tab, name_in_use
+
+            def restore_worker():
+                success_count = 0
+                fail_count = 0
+                for s in selected:
+                    name = s.get("name")
+                    if not name:
+                        continue
+                    if name_in_use(name):
+                        continue
+                    kind = s.get("kind", "shell")
+                    cwd = s.get("cwd")
+                    resume_id = s.get("resume_id")
+                    agent = kind if kind in ("bob", "claude") else None
+
+                    try:
+                        new_tab(name=name, cwd=cwd, agent=agent, resume_id=resume_id)
+                        success_count += 1
+                    except Exception as e:
+                        print(f"[Restore] Failed to restore '{name}': {e}", file=sys.stderr)
+                        fail_count += 1
+
+                    time.sleep(0.5)
+
+                def on_done():
+                    if fail_count == 0:
+                        self.show_toast(f"Restored {success_count} session tab(s)")
+                    else:
+                        self.show_toast(f"Restored {success_count} tab(s), {fail_count} failed")
+
+                GLib.idle_add(on_done)
+
+            threading.Thread(target=restore_worker, daemon=True).start()
+
+        dlg.connect("response", on_response)
+        dlg.present(self)
 
     def _on_jump_clicked(self, widget, sdata: dict):
         display = Gdk.Display.get_default()
@@ -1667,7 +1717,10 @@ class HudWindow(Adw.ApplicationWindow):
                     except Exception:
                         pass
 
-                # 5. Send session_end datagram to hub socket for immediate removal
+                # 5. Mark closed by user in persistent canvas manifest
+                self.canvas_store.mark_closed_by_user(name, True)
+
+                # 6. Send session_end datagram to hub socket for immediate removal
                 sock_path = hub_config.SOCKET_PATH
                 if os.path.exists(sock_path):
                     try:
@@ -1675,7 +1728,7 @@ class HudWindow(Adw.ApplicationWindow):
                         payload = {
                             "schema_version": 2,
                             "ts": time.time(),
-                            "session": {"id": sid, "pid": pid, "name": name},
+                            "session": {"id": sid, "pid": pid, "name": name, "closed_by_user": True},
                             "event": {"type": "session_end", "summary": "closed from HUD"}
                         }
                         s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)

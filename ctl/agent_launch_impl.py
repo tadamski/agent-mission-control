@@ -215,7 +215,7 @@ def name_in_use(name: str) -> bool:
             return True
     return False
 
-def new_tab(name: str, cwd: str = None, agent: str = None, command: str = None) -> str:
+def new_tab(name: str, cwd: str = None, agent: str = None, command: str = None, resume_id: str = None) -> str:
     """Open a Ptyxis tab titled `name` in the active window running ctl/mch-tab. Returns the validated name.
 
     Everything is passed as argv (never a shell string). The tab itself registers with the hub, so the card
@@ -232,6 +232,8 @@ def new_tab(name: str, cwd: str = None, agent: str = None, command: str = None) 
         if agent not in known_agents():
             raise NewTabError(f"unknown agent '{agent}' (configured: {', '.join(known_agents()) or 'none'})")
         argv += ["--agent", agent]
+        if resume_id:
+            argv += ["--resume", str(resume_id).strip()]
     elif command is not None:
         if not isinstance(command, str) or not command.strip() or "\x00" in command:
             raise NewTabError("command must be a non-empty string")
