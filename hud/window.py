@@ -560,7 +560,7 @@ class SpatialCardWidget(Gtk.Box):
         self.update_data(sdata)
 
     def _build_ui(self):
-        # Header Row
+        # 1. Top Header Row: State indicator on left, Brand Icon and Close Button on right
         header_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.append(header_box)
 
@@ -569,14 +569,9 @@ class SpatialCardWidget(Gtk.Box):
         self.indicator_bin.set_can_target(False)
         header_box.append(self.indicator_bin)
 
-        # Session Name Label
-        self.title_label = Gtk.Label()
-        self.title_label.set_halign(Gtk.Align.START)
-        self.title_label.set_hexpand(True)
-        self.title_label.set_ellipsize(3) # PANGO_ELLIPSIZE_END
-        self.title_label.add_css_class("heading")
-        self.title_label.set_can_target(True)
-        header_box.append(self.title_label)
+        top_spacer = Gtk.Box()
+        top_spacer.set_hexpand(True)
+        header_box.append(top_spacer)
 
         # Agent Brand Icon Badge (Bob / Claude / Shell)
         self.kind_icon_bin = Gtk.Box()
@@ -591,21 +586,38 @@ class SpatialCardWidget(Gtk.Box):
         self.close_btn.connect("clicked", lambda b: self.on_close_cb(b, self.sdata))
         header_box.append(self.close_btn)
 
+        # 2. Middle Row: Full-width Session Name Label
+        self.title_label = Gtk.Label()
+        self.title_label.set_halign(Gtk.Align.START)
+        self.title_label.set_hexpand(True)
+        self.title_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.title_label.add_css_class("heading")
+        self.title_label.set_xalign(0)
+        self.title_label.set_can_target(True)
+        self.title_label.set_margin_top(1)
+        self.title_label.set_margin_bottom(1)
+        self.append(self.title_label)
+
+        # 3. Bottom Row: Summary/Subtitle on Left, Action Buttons on Right
+        bottom_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        bottom_box.set_valign(Gtk.Align.END)
+        self.append(bottom_box)
+
         # Summary / Permission Subtitle (single line, full text in tooltip)
         self.summary_label = Gtk.Label()
         self.summary_label.set_halign(Gtk.Align.START)
-        self.summary_label.set_valign(Gtk.Align.START)
-        self.summary_label.set_vexpand(True)
+        self.summary_label.set_valign(Gtk.Align.CENTER)
+        self.summary_label.set_hexpand(True)
         self.summary_label.set_xalign(0)
-        self.summary_label.set_ellipsize(3)
+        self.summary_label.set_ellipsize(Pango.EllipsizeMode.END)
         self.summary_label.add_css_class("dim-caption")
-        self.append(self.summary_label)
+        bottom_box.append(self.summary_label)
 
-        # Action Row: icon-only buttons with tooltips
+        # Action Buttons Box
         actions_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         actions_box.set_halign(Gtk.Align.END)
-        actions_box.set_valign(Gtk.Align.END)
-        self.append(actions_box)
+        actions_box.set_valign(Gtk.Align.CENTER)
+        bottom_box.append(actions_box)
 
         def action_btn(label: str, tooltip: str) -> Gtk.Button:
             btn = Gtk.Button(label=label)

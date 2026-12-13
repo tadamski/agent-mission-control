@@ -142,15 +142,15 @@ class TestCanvasStoreV3(unittest.TestCase):
 
         p2 = store.allocate_slot_for_session("sess-2", placed)
         placed["sess-2"] = p2
-        self.assertEqual(p2, (280, 20))
+        self.assertEqual(p2, (320, 20))
 
         p3 = store.allocate_slot_for_session("sess-3", placed)
         placed["sess-3"] = p3
-        self.assertEqual(p3, (540, 20))
+        self.assertEqual(p3, (620, 20))
 
         # Re-allocating an already positioned session returns its saved position
         self.assertEqual(store.allocate_slot_for_session("sess-1", placed), (20, 20))
-        self.assertEqual(store.allocate_slot_for_session("sess-2", placed), (280, 20))
+        self.assertEqual(store.allocate_slot_for_session("sess-2", placed), (320, 20))
 
     def test_new_tab_argv_with_resume(self):
         from unittest.mock import patch

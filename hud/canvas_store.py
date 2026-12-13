@@ -15,11 +15,11 @@ from typing import Dict, Tuple, Optional, List, Any
 CONFIG_DIR = os.path.expanduser("~/.config/agent-hub")
 CANVAS_FILE = os.path.join(CONFIG_DIR, "canvas.json")
 
-CARD_WIDTH = 240
-CARD_HEIGHT = 100
+CARD_WIDTH = 280
+CARD_HEIGHT = 108
 CARD_MARGIN_X = 20
 CARD_MARGIN_Y = 20
-INBOX_COLS = 7
+INBOX_COLS = 6
 
 PRUNE_AGE_SECONDS = 14 * 86400  # 14 days
 SHUTDOWN_ALIVE_WINDOW_SECONDS = 90  # Session was active within 90s of last_saved

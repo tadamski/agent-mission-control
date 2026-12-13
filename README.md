@@ -1,50 +1,119 @@
 # Agent Mission Control (`amc`)
 
-**Agent Mission Control (`amc`)** is a native GNOME Wayland spatial mission control and attention orchestrator for developers running multiple AI coding agents (**IBM Bob**, **Claude Code**, Codex) and interactive build/test shells across terminal tabs (**Ptyxis**, GNOME Terminal).
+[![Platform: Linux](https://img.shields.io/badge/Platform-Linux%20(Fedora%20%2F%20GNOME)-blue.svg)](#)
+[![UI: GTK4 / Libadwaita](https://img.shields.io/badge/UI-GTK4%20%2F%20Libadwaita-purple.svg)](#)
+[![Terminal: Ptyxis](https://img.shields.io/badge/Terminal-Ptyxis%20Native-teal.svg)](#)
+[![Agents: Bob & Claude](https://img.shields.io/badge/Agents-IBM%20Bob%20%7C%20Claude%20Code-orange.svg)](#)
 
-![Agent Mission Control](data/icons/io.github.tadamski.AgentMissionControl.svg)
-
----
-
-## Features
-
-- **Spatial 2D Canvas (`amc`)**: Maximized dark slate spatial canvas where every active AI agent and running shell command is an interactive, draggable live card with persistent coordinates.
-- **Attention Badging & Spinners**: Instantly distinguishes between working agents (active blue border + live spinner), pending permission requests / user questions (pulsing warning border), and finished tasks (green checkmark).
-- **1-Click Native Wayland Tab Jumping**: Single-click focus into specific Ptyxis tabs and windows over DBus / AT-SPI without terminal multiplexers (no tmux/zellij interception).
-- **Rich Monospace Terminal & Thought Peek**: Inspect live conversation history (latest user prompts, agent internal reasoning, tool calls) and active process tree diagnostics (`mvn`, `cargo`, `gradle`, etc.).
-- **Session Layout Manifest & Restore**: Versioned manifest (`~/.config/agent-hub/canvas.json`) supporting explicit, staggered 1-click restoration of your entire multi-agent workspace after system reboots.
-- **Auto-Approve Guard & Time-Boxing**: Global policy switch to auto-approve routine tool actions during unattended batch runs.
-- **GNOME Shell Integration**: Global `<Super>a` keybinding, top-bar indicator, and shape-encoded Adwaita symbolic tray states.
+**Agent Mission Control (`amc`)** is a native Linux desktop HUD and spatial attention hub for developers running multiple AI coding agents (IBM Bob, Claude Code) and interactive terminal shells across workspaces.
 
 ---
 
-## Quick Start
+## 🚀 Key Features
 
-### 1. Launch Mission Control
+- **Freeform 2D Spatial Canvas**: Arrange your active agent sessions and terminals across a smooth, persistent 2D grid. Cards automatically find non-overlapping slots and remember their exact `(x, y)` coordinates.
+- **1-Click Native Tab Jumping**: Click **🚀** to immediately focus and switch directly to the exact Ptyxis terminal tab running that session via AT-SPI and D-Bus.
+- **Live Peek Activity Inspector**: Click **👁️** on any card to inspect live agent thoughts, latest user prompts, active tool calls, and foreground shell commands without switching windows.
+- **Chrome-Style Session Restore & Crash Recovery**: Reopen previous sessions after terminal crashes or reboots directly into their prior conversations (`bob --resume <task_id>`, `claude --resume <uuid>`) and verified working directories, with strictly zero command re-execution for shells.
+- **Global Auto-Approve & Sound Policy**: Toggle unattended auto-approvals for permission requests with configurable durations (15m, 30m, 1h, 8h, or infinite) and sound alerts.
+- **Fast Fuzzy Directory Autocomplete**: When creating a new session (`Ctrl+N`), enjoy instant fuzzy path completion and recent workspace suggestions.
+
+---
+
+## 📐 Architecture & Data Flow
+
+```mermaid
+flowchart TD
+    subgraph Terminals [Ptyxis Terminal Tabs]
+        Bob[IBM Bob: mch-tab]
+        Claude[Claude Code: mch-tab]
+        Shell[Interactive Bash: mch-tab]
+    end
+
+    subgraph Shim [Fast Hook Shim]
+        Hook[hub-hook / agent callbacks]
+    end
+
+    subgraph Daemon [Hub Daemon: agent-hub.service]
+        Socket[(hub.sock)]
+        Reconciler[Liveness Reconciler]
+        Calibrator[AT-SPI & Scope Calibrator]
+        Registry[registry.json]
+    end
+
+    subgraph GUI [Mission Control HUD: amc]
+        Canvas[2D Spatial Gtk.Fixed Canvas]
+        Peek[Live Activity Peek Inspector]
+        Restore[Chrome-Style Crash Recovery Banner]
+    end
+
+    Terminals -->|Events| Hook
+    Hook -->|UNIX Datagram| Socket
+    Socket --> Daemon
+    Reconciler --> Registry
+    Calibrator --> Registry
+    Registry --> GUI
+    Canvas -->|1-Click Jump| Terminals
+    Peek -.->|Direct Inspect| DB[(bob.db / claude sessions)]
+```
+
+---
+
+## ⌨️ Keyboard Shortcuts
+
+| Shortcut | Action |
+|---|---|
+| **`Ctrl+N`** | Open **New Session** dialog (Bob, Claude, Shell with fuzzy CWD autocomplete) |
+| **`Ctrl+Shift+R`** | Open **Restore Previous Sessions** dialog |
+| **`F11`** | Toggle Fullscreen |
+| **`Escape`** | Close Peek popover or dismiss dialogs |
+
+---
+
+## 🛠️ Quickstart & Installation
+
+### 1. Prerequisites
+- **OS**: Fedora 40+ / Linux with GNOME 45+
+- **Terminal**: [Ptyxis](https://gitlab.gnome.org/chergert/ptyxis) (default terminal on Fedora 41+)
+- **Dependencies**: Python 3.11+, PyGObject, GTK4, Libadwaita
+
+### 2. Enable User Daemon Service
 ```bash
+# Link user systemd service unit
+mkdir -p ~/.config/systemd/user
+ln -sf $(pwd)/systemd/agent-hub.service ~/.config/systemd/user/agent-hub.service
+
+# Start and enable daemon
+systemctl --user daemon-reload
+systemctl --user enable --now agent-hub.service
+```
+
+### 3. Install CLI & Launch AMC
+```bash
+# Add CLI tools to your user path
+mkdir -p ~/.local/bin
+ln -sf $(pwd)/ctl/amc ~/.local/bin/amc
+ln -sf $(pwd)/ctl/agentctl ~/.local/bin/agentctl
+
+# Launch AMC GUI
 amc
 ```
-*(Or press `<Super>a` anywhere on GNOME Wayland)*
-
-### 2. Open a New Managed Agent Tab
-```bash
-agentctl new-tab --name "Outside cluster spike" --cwd ~/workspace/project --agent bob
-agentctl new-tab --name "Review API schema" --cwd ~/workspace/project --agent claude
-agentctl new-tab --name "Integration tests" --cwd ~/workspace/project --cmd "mvn clean test"
-```
-
-### 3. Restore Saved Layout
-Click **↺ Restore Layout** in the header bar to preview and sequentially restore all saved workspace sessions.
 
 ---
 
-## Application Identity & Architecture
+## 🧪 Testing
 
-- **Application ID**: `io.github.tadamski.AgentMissionControl`
-- **CLI Executable**: `amc` (with legacy `mch` transition symlink)
-- **Desktop Entry**: `~/.local/share/applications/io.github.tadamski.AgentMissionControl.desktop`
-- **Icons**:
-  - `data/icons/io.github.tadamski.AgentMissionControl.svg` (128×128 Adwaita app icon)
-  - `data/icons/io.github.tadamski.AgentMissionControl-symbolic.svg` (16×16 Idle state)
-  - `data/icons/io.github.tadamski.AgentMissionControl-attention-symbolic.svg` (16×16 Attention required)
-  - `data/icons/io.github.tadamski.AgentMissionControl-busy-symbolic.svg` (16×16 Working state)
+Run the automated unit test suite:
+```bash
+python3 -m unittest discover -s lab -p "test_*.py"
+```
+
+---
+
+## 📖 Agent Working Memory
+
+This repository follows the structured agent memory convention. Autonomous AI agents working on this codebase must consult:
+- **`AGENTS.md`**: Top-level pointer to agent working memory.
+- **`agents/AGENT-RULES.md`**: Standing rules and invariants.
+- **`agents/CURRENT.md`**: Live component map and project state.
+- **`agents/STATE.md`**: Architectural decisions and mental model.
