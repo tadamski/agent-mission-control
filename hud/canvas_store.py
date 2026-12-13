@@ -3,8 +3,8 @@
 
 Persists (x, y) spatial coordinates and session restore metadata in ~/.config/agent-hub/canvas.json.
 Coordinates and restore manifests are strictly keyed on session NAME (stable across restarts).
-Schema Version 3 supports verified cwd, kind enum ('bob', 'claude', 'shell'), validated resume_id,
-closed_by_user tracking, and 14-day pruning.
+Schema Version 3 enforces verified cwd, kind_source ('observed' vs 'unknown'), strict kind enum
+('bob', 'claude', 'shell'), validated resume_id, closed_by_user tracking, and alive-at-shutdown gating.
 """
 import os
 import json
@@ -22,31 +22,22 @@ CARD_MARGIN_Y = 20
 INBOX_COLS = 7
 
 PRUNE_AGE_SECONDS = 14 * 86400  # 14 days
+SHUTDOWN_ALIVE_WINDOW_SECONDS = 90  # Session was active within 90s of last_saved
 
 _BOB_TASK_ID_RE = re.compile(r"^[0-9a-f]{32}$", re.I)
 _CLAUDE_SESSION_ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
-# Known legacy test / scratch junk to drop on migration
-_LEGACY_JUNK_NAMES = {
-    "abc", "abcc", "test-shell-diag", "shell-tomek-64985",
-    "wildfy tests", "hub implements", "gnome-hud-window-toggle-review"
-}
+def sanitize_kind(raw_kind: Optional[str]) -> Tuple[str, str]:
+    """Maps raw kind strictly from observed agent kind. Returns (canonical_kind, kind_source).
 
-def sanitize_kind(raw_kind: Optional[str], name: Optional[str] = None) -> str:
-    """Maps raw kind to canonical enum: 'bob', 'claude', 'shell', or 'unknown'."""
+    No guessing from session names. Unknown kinds return ('unknown', 'unknown').
+    """
     k = (raw_kind or "").strip().lower()
     if k in ("bob", "claude"):
-        return k
+        return (k, "observed")
     if k in ("manual", "shell", "shell-command"):
-        return "shell"
-    n = (name or "").lower()
-    if "claude" in n or "oracle" in n:
-        return "claude"
-    if "bob" in n or "architect" in n or "implement" in n:
-        return "bob"
-    if "test" in n or "shell" in n:
-        return "shell"
-    return "unknown"
+        return ("shell", "observed")
+    return ("unknown", "unknown")
 
 def validate_resume_id(kind: str, resume_id: Optional[str]) -> Optional[str]:
     """Validates resume_id format against kind. Returns normalized lowercase ID or None."""
@@ -54,10 +45,37 @@ def validate_resume_id(kind: str, resume_id: Optional[str]) -> Optional[str]:
         return None
     r = resume_id.strip()
     if kind == "bob":
-        return r.lower() if _BOB_TASK_ID_RE.match(r) else None
+        if _BOB_TASK_ID_RE.match(r):
+            return r.lower()
+        print(f"[CanvasStore] Warning: rejected malformed Bob task ID (len={len(r)}, shape={'hex' if r.isalnum() else 'mixed'})")
+        return None
     elif kind == "claude":
-        return r.lower() if _CLAUDE_SESSION_ID_RE.match(r) else None
+        if _CLAUDE_SESSION_ID_RE.match(r):
+            return r.lower()
+        print(f"[CanvasStore] Warning: rejected malformed Claude session UUID (len={len(r)}, shape={'uuid-like' if '-' in r else 'no-dashes'})")
+        return None
     return None
+
+def clean_proc_cwd(pid: int) -> Optional[str]:
+    """Reads /proc/<pid>/cwd, strips ' (deleted)' suffix, and validates directory existence."""
+    try:
+        raw_path = os.readlink(f"/proc/{pid}/cwd")
+        if raw_path.endswith(" (deleted)"):
+            raw_path = raw_path[:-10]
+        if os.path.isabs(raw_path) and os.path.isdir(raw_path):
+            return os.path.realpath(raw_path)
+    except Exception:
+        pass
+    return None
+
+def parse_iso_ts(ts_str: Optional[str]) -> float:
+    """Parses ISO 8601 UTC timestamp to epoch float."""
+    if not ts_str:
+        return 0.0
+    try:
+        return time.mktime(time.strptime(ts_str, "%Y-%m-%dT%H:%M:%SZ"))
+    except Exception:
+        return 0.0
 
 class CanvasStore:
     def __init__(self, file_path: str = CANVAS_FILE):
@@ -78,6 +96,7 @@ class CanvasStore:
                 if isinstance(data, dict):
                     raw_sessions = data.get("sessions") if isinstance(data.get("sessions"), dict) else data
                     raw_version = data.get("version", 1) if isinstance(data.get("sessions"), dict) else 1
+                    self.last_saved = str(data.get("last_saved") or now_iso)
 
                     self.sessions = {}
                     migrated = False
@@ -89,31 +108,48 @@ class CanvasStore:
                         if not name:
                             continue
 
-                        # Clean legacy junk on migration from v1/v2
-                        if raw_version < 3 and name in _LEGACY_JUNK_NAMES:
+                        last_seen_str = str(v.get("last_seen") or now_iso)
+                        last_seen_ts = parse_iso_ts(last_seen_str)
+
+                        # 14-day garbage collection
+                        if last_seen_ts > 0 and (now - last_seen_ts > PRUNE_AGE_SECONDS):
                             migrated = True
                             continue
 
-                        last_seen_str = str(v.get("last_seen") or now_iso)
-                        # Check pruning (14 days)
-                        try:
-                            ts = time.mktime(time.strptime(last_seen_str, "%Y-%m-%dT%H:%M:%SZ"))
-                            if now - ts > PRUNE_AGE_SECONDS:
-                                migrated = True
-                                continue
-                        except Exception:
-                            pass
+                        # Strict kind & source parsing (never guess from name)
+                        if raw_version < 3:
+                            # Pre-existing legacy entries: mark unverified on both kind and cwd
+                            raw_k_str = str(v.get("kind") or "")
+                            if raw_k_str in ("bob", "claude"):
+                                kind = raw_k_str
+                                kind_source = "observed"
+                            elif raw_k_str in ("manual", "shell", "shell-command"):
+                                kind = "shell"
+                                kind_source = "observed"
+                            else:
+                                kind = "unknown"
+                                kind_source = "unknown"
+                            cwd_verified = False
+                            cwd = str(v.get("cwd")) if v.get("cwd") and os.path.isabs(str(v.get("cwd"))) else None
+                            res_id = validate_resume_id(kind, v.get("resume_id"))
+                            migrated = True
+                        else:
+                            kind, kind_source = sanitize_kind(v.get("kind"))
+                            if v.get("kind_source") in ("observed", "unknown"):
+                                kind_source = v.get("kind_source")
+                            cwd_verified = bool(v.get("cwd_verified", False))
+                            cwd = str(v.get("cwd")) if v.get("cwd") and os.path.isabs(str(v.get("cwd"))) else None
+                            res_id = validate_resume_id(kind, v.get("resume_id"))
 
-                        kind = sanitize_kind(v.get("kind"), name=name)
-                        res_id = validate_resume_id(kind, v.get("resume_id"))
-                        cwd = str(v.get("cwd") or os.path.expanduser("~"))
                         closed = bool(v.get("closed_by_user", False))
 
                         self.sessions[name] = {
                             "x": max(0, int(v.get("x", 0))),
                             "y": max(0, int(v.get("y", 0))),
                             "kind": kind,
+                            "kind_source": kind_source,
                             "cwd": cwd,
+                            "cwd_verified": cwd_verified,
                             "resume_id": res_id,
                             "last_seen": last_seen_str,
                             "closed_by_user": closed
@@ -131,6 +167,7 @@ class CanvasStore:
     def save(self):
         tmp_file = f"{self.file_path}.tmp"
         now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        self.last_saved = now_iso
         try:
             payload = {
                 "version": 3,
@@ -160,7 +197,9 @@ class CanvasStore:
             "x": clamped_x,
             "y": clamped_y,
             "kind": "unknown",
-            "cwd": os.path.expanduser("~"),
+            "kind_source": "unknown",
+            "cwd": None,
+            "cwd_verified": False,
             "resume_id": None,
             "last_seen": now_iso,
             "closed_by_user": False
@@ -171,7 +210,7 @@ class CanvasStore:
         self.save()
 
     def sync_session_metadata(self, sdata: dict):
-        """Records metadata (kind, cwd, resume_id, closed_by_user) for named sessions."""
+        """Records metadata (kind, cwd, resume_id, closed_by_user) strictly from observed live session data."""
         name = sdata.get("name") or sdata.get("id")
         name_locked = sdata.get("name_locked", False)
         if not name or not name_locked:
@@ -179,24 +218,39 @@ class CanvasStore:
         name = str(name).strip()
         now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
-        raw_k = sdata.get("agent_kind") or sdata.get("kind", "shell")
-        kind = sanitize_kind(raw_k, name=name)
+        raw_k = sdata.get("agent_kind") or sdata.get("kind")
+        kind, kind_source = sanitize_kind(raw_k)
+
+        # Resolve verified cwd (from sdata or /proc/<pid>/cwd)
+        raw_cwd = sdata.get("cwd")
+        pid = sdata.get("pid")
+        verified_cwd = None
+        if raw_cwd and os.path.isabs(raw_cwd) and os.path.isdir(raw_cwd):
+            verified_cwd = os.path.realpath(raw_cwd)
+        elif pid and isinstance(pid, int) and pid > 0:
+            verified_cwd = clean_proc_cwd(pid)
 
         entry = self.sessions.setdefault(name, {
             "x": CARD_MARGIN_X,
             "y": CARD_MARGIN_Y,
             "kind": kind,
-            "cwd": sdata.get("cwd") or os.path.expanduser("~"),
+            "kind_source": kind_source,
+            "cwd": verified_cwd,
+            "cwd_verified": bool(verified_cwd is not None),
             "resume_id": None,
             "last_seen": now_iso,
             "closed_by_user": False
         })
 
-        entry["kind"] = kind
-        if sdata.get("cwd"):
-            entry["cwd"] = sdata.get("cwd")
+        if kind != "unknown":
+            entry["kind"] = kind
+            entry["kind_source"] = "observed"
 
-        res_id = validate_resume_id(kind, sdata.get("resume_id"))
+        if verified_cwd:
+            entry["cwd"] = verified_cwd
+            entry["cwd_verified"] = True
+
+        res_id = validate_resume_id(entry["kind"], sdata.get("resume_id"))
         if res_id:
             entry["resume_id"] = res_id
 
@@ -224,11 +278,33 @@ class CanvasStore:
         return None
 
     def get_restorable_sessions(self) -> List[Dict[str, Any]]:
-        """Returns sessions eligible for crash recovery (kind != 'unknown' and not closed_by_user)."""
+        """Returns sessions eligible for crash recovery according to Chrome crash rule:
+
+        Must be:
+        1. closed_by_user is False
+        2. kind_source == 'observed'
+        3. cwd_verified is True and cwd is not None
+        4. kind in ('bob', 'claude', 'shell')
+        5. was active within SHUTDOWN_ALIVE_WINDOW_SECONDS (90s) of last_saved
+        """
+        last_saved_ts = parse_iso_ts(self.last_saved) or time.time()
         res = []
         for name, item in self.sessions.items():
-            if item.get("kind") != "unknown" and not item.get("closed_by_user", False):
-                res.append({"name": name, **item})
+            if item.get("closed_by_user", False):
+                continue
+            if item.get("kind_source") != "observed":
+                continue
+            if not item.get("cwd_verified", False) or not item.get("cwd"):
+                continue
+            if item.get("kind") not in ("bob", "claude", "shell"):
+                continue
+
+            last_seen_ts = parse_iso_ts(item.get("last_seen"))
+            # Must have been alive when AMC last saved state (within 90s window)
+            if last_saved_ts - last_seen_ts > SHUTDOWN_ALIVE_WINDOW_SECONDS:
+                continue
+
+            res.append({"name": name, **item})
         return res
 
     def allocate_slot_for_session(self, name: str, existing_placed: Dict[str, Tuple[int, int]]) -> Tuple[int, int]:
