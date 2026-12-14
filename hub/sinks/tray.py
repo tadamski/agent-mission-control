@@ -56,7 +56,7 @@ class TrayManager:
                 icons_dir
             )
             self.indicator.set_status(AppIndicator3.IndicatorStatus.ACTIVE)
-            self.indicator.set_label("AMC", "io.github.tadamski.AgentMissionControl")
+            self.indicator.set_label("", "")
 
             self.menu = Gtk.Menu()
             self._rebuild_menu({})
@@ -125,7 +125,7 @@ class TrayManager:
 
         try:
             self.indicator.set_icon_full(target_icon, icon_desc)
-            self.indicator.set_label("AMC", "io.github.tadamski.AgentMissionControl")
+            self.indicator.set_label("", "")
             self._rebuild_menu(sessions_dict, auto_active, time_remaining, sound_enabled)
         except Exception as e:
             print(f"[Tray] Error updating tray: {e}")
