@@ -28,7 +28,8 @@
 
 ## 3. Settled & Completed Milestones
 
-1. **Single-Instance Window Activation & Clean Tray** (Completed 2026-12-14):
+1. **Single-Instance Window Activation & Dynamic Restore Visibility** (Completed 2026-12-14):
+   - Dynamic visibility for header `[↺ Restore]` button: automatically hidden when no restorable sessions exist and surfaced only when crash recovery candidates are present.
    - Enforced `Gio.ApplicationFlags.FLAGS_NONE` single-instance D-Bus activation so launching AMC or clicking tray "Open Mission Control" raises and focuses the existing window (`self.window.present()`) instead of spawning duplicate processes.
    - Clean, icon-only AppIndicator in the top panel (no text print).
    - Streamlined AppIndicator tray dropdown menu to only essential controls: **🚀 Open Agent Mission Control**, **⚡ Auto-Approve policy toggle**, and **🔔 Sound Alerts toggle**.
