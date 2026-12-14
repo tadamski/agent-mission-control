@@ -54,7 +54,7 @@ class TrayManager:
                 hicolor_path
             )
             self.indicator.set_status(AppIndicator3.IndicatorStatus.ACTIVE)
-            self.indicator.set_label("Auto-Approve OFF", "io.github.tadamski.AgentMissionControl")
+            self.indicator.set_label("AMC", "io.github.tadamski.AgentMissionControl")
 
             self.menu = Gtk.Menu()
             self._rebuild_menu({})
@@ -111,19 +111,6 @@ class TrayManager:
             elif st in ("TURN_DONE", "IDLE"):
                 done_count += 1
 
-        parts = []
-        if waiting_count > 0:
-            parts.append(f"{waiting_count} ⛔")
-        if working_count > 0:
-            parts.append(f"{working_count} ◐")
-        if done_count > 0:
-            parts.append(f"{done_count} ✓")
-        if not sound_enabled:
-            parts.append("🔇")
-        parts.append(format_auto(auto_active, time_remaining))  # always present, never only an icon
-
-        label_str = " · ".join(parts)
-
         if waiting_count > 0:
             target_icon = "io.github.tadamski.AgentMissionControl-attention-symbolic"
             icon_desc = "Agent Mission Control: Attention Required"
@@ -136,7 +123,7 @@ class TrayManager:
 
         try:
             self.indicator.set_icon_full(target_icon, icon_desc)
-            self.indicator.set_label(label_str, "io.github.tadamski.AgentMissionControl")
+            self.indicator.set_label("AMC", "io.github.tadamski.AgentMissionControl")
             self._rebuild_menu(sessions_dict, auto_active, time_remaining, sound_enabled)
         except Exception as e:
             print(f"[Tray] Error updating tray: {e}")
