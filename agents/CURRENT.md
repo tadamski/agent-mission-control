@@ -31,7 +31,7 @@
 1. **Single-Instance Window Activation & Clean Tray** (Completed 2026-12-14):
    - Enforced `Gio.ApplicationFlags.FLAGS_NONE` single-instance D-Bus activation so launching AMC or clicking tray "Open Mission Control" raises and focuses the existing window (`self.window.present()`) instead of spawning duplicate processes.
    - Clean, icon-only AppIndicator in the top panel (no text print).
-   - Streamlined AppIndicator tray dropdown menu to only essential controls: **🚀 Open Mission Control**, **⚡ Auto-Approve policy toggle**, and **🔔 Sound Alerts toggle**.
+   - Streamlined AppIndicator tray dropdown menu to only essential controls: **🚀 Open Agent Mission Control**, **⚡ Auto-Approve policy toggle**, and **🔔 Sound Alerts toggle**.
    - Redesigned 16×16 symbolic status icons ([`data/icons/`](data/icons/)) to mirror the Adwaita squircle and overlapping spatial panels of the main AMC app icon.
 2. **Multi-Card Rectangle Selection & Group Dragging** (Completed 2026-12-13):
    - Specification: [`agents/TASK-MULTI-CARD-SELECTION-AND-GROUP-DRAG.md`](TASK-MULTI-CARD-SELECTION-AND-GROUP-DRAG.md:1)
