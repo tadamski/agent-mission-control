@@ -152,7 +152,7 @@ class AgentHudApp(Adw.Application):
     def __init__(self):
         super().__init__(
             application_id="io.github.tadamski.AgentMissionControl",
-            flags=Gio.ApplicationFlags.NON_UNIQUE
+            flags=Gio.ApplicationFlags.FLAGS_NONE
         )
         self.state_client = None
         self.window = None
