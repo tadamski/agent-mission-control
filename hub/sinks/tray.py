@@ -74,8 +74,8 @@ class TrayManager:
         for child in self.menu.get_children():
             self.menu.remove(child)
 
-        # Header item: Open Mission Control HUD
-        item_open = Gtk.MenuItem(label="🚀 Open Mission Control")
+        # Header item: Open Agent Mission Control HUD
+        item_open = Gtk.MenuItem(label="🚀 Open Agent Mission Control")
         item_open.connect("activate", lambda _: self.on_open_mch())
         self.menu.append(item_open)
 
