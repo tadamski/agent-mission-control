@@ -46,12 +46,14 @@ class TrayManager:
     def _setup_indicator(self):
         try:
             Gtk.init_check(None)
-            hicolor_path = os.path.expanduser("~/.local/share/icons/hicolor")
+            icons_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data", "icons")
+            if not os.path.exists(icons_dir):
+                icons_dir = os.path.expanduser("~/.local/share/icons")
             self.indicator = AppIndicator3.Indicator.new_with_path(
                 "io.github.tadamski.AgentMissionControl",
                 "io.github.tadamski.AgentMissionControl-symbolic",
                 AppIndicator3.IndicatorCategory.APPLICATION_STATUS,
-                hicolor_path
+                icons_dir
             )
             self.indicator.set_status(AppIndicator3.IndicatorStatus.ACTIVE)
             self.indicator.set_label("AMC", "io.github.tadamski.AgentMissionControl")
