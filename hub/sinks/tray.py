@@ -38,10 +38,10 @@ class TrayManager:
             self._setup_indicator()
 
     def _default_open_mch(self):
-        mch_bin = os.path.expanduser("~/.local/bin/mch")
-        if not os.path.exists(mch_bin):
-            mch_bin = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "ctl", "mch")
-        subprocess.Popen([mch_bin], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        amc_bin = os.path.expanduser("~/.local/bin/amc")
+        if not os.path.exists(amc_bin):
+            amc_bin = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "ctl", "amc")
+        subprocess.Popen([amc_bin], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def _setup_indicator(self):
         try:
@@ -73,46 +73,9 @@ class TrayManager:
             self.menu.remove(child)
 
         # Header item: Open Mission Control HUD
-        item_open = Gtk.MenuItem(label="🚀 Open Mission Control (<Super>a)")
+        item_open = Gtk.MenuItem(label="🚀 Open Mission Control")
         item_open.connect("activate", lambda _: self.on_open_mch())
         self.menu.append(item_open)
-
-        self.menu.append(Gtk.SeparatorMenuItem())
-
-        # Section: Active Sessions
-        if sessions_dict:
-            for sid, s in sessions_dict.items():
-                agent_kind = s.agent_kind if hasattr(s, "agent_kind") else s.get("agent_kind", "agent")
-                name = s.name if hasattr(s, "name") else s.get("name", sid)
-                st = s.status if hasattr(s, "status") else s.get("status", "WORKING")
-                w_cnt = s.total_waits_count() if hasattr(s, "total_waits_count") else len(s.get("outstanding_waits", {}))
-
-                if w_cnt > 0 or st == "WAITING":
-                    icon_prefix = "⛔"
-                    status_desc = "Attention Required"
-                elif st in ("TURN_DONE", "IDLE"):
-                    icon_prefix = "✓"
-                    status_desc = "Done"
-                else:
-                    icon_prefix = "◐"
-                    status_desc = "Working"
-
-                kind_lower = str(agent_kind or "").lower()
-                if "bob" in kind_lower:
-                    kind_badge = "🤖 Bob"
-                elif "claude" in kind_lower or "anthropic" in kind_lower:
-                    kind_badge = "✳️ Claude"
-                else:
-                    kind_badge = "💻 Shell"
-
-                label_text = f"{icon_prefix} {kind_badge}: {name}  ({status_desc})"
-                item_session = Gtk.MenuItem(label=label_text)
-                item_session.connect("activate", lambda _, target_sid=sid: self.on_jump(target_sid) if self.on_jump else None)
-                self.menu.append(item_session)
-        else:
-            item_none = Gtk.MenuItem(label="(No active agent sessions)")
-            item_none.set_sensitive(False)
-            self.menu.append(item_none)
 
         self.menu.append(Gtk.SeparatorMenuItem())
 
