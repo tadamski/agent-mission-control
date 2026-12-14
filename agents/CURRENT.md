@@ -29,6 +29,7 @@
 ## 3. Settled & Completed Milestones
 
 1. **Minimal Top-Bar Tray Menu & Brand Symbolic Icons** (Completed 2026-12-14):
+   - Clean, icon-only AppIndicator in the top panel (no text print).
    - Streamlined AppIndicator tray dropdown menu to only essential controls: **🚀 Open Mission Control**, **⚡ Auto-Approve policy toggle**, and **🔔 Sound Alerts toggle**.
    - Redesigned 16×16 symbolic status icons ([`data/icons/`](data/icons/)) to mirror the Adwaita squircle and overlapping spatial panels of the main AMC app icon.
 2. **Multi-Card Rectangle Selection & Group Dragging** (Completed 2026-12-13):
