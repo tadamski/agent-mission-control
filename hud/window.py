@@ -979,7 +979,7 @@ class HudWindow(Adw.ApplicationWindow):
         self.new_btn.connect("clicked", self._on_new_session_clicked)
         self.header_bar.pack_start(self.new_btn)
 
-        # [↺ Restore] Button (Always available in header)
+        # [↺ Restore] Button (Visible only when restorable sessions exist)
         self.restore_btn = Gtk.Button()
         restore_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         restore_icon = Gtk.Image.new_from_icon_name("view-refresh-symbolic")
@@ -989,6 +989,7 @@ class HudWindow(Adw.ApplicationWindow):
         self.restore_btn.set_child(restore_box)
         self.restore_btn.set_tooltip_text("Restore previous unclosed session tabs (Ctrl+Shift+R)")
         self.restore_btn.add_css_class("flat")
+        self.restore_btn.set_visible(False)
         self.restore_btn.connect("clicked", self._on_restore_clicked)
         self.header_bar.pack_start(self.restore_btn)
 
@@ -1567,7 +1568,7 @@ class HudWindow(Adw.ApplicationWindow):
         self._restore_candidates = candidates
 
         if hasattr(self, "restore_btn"):
-            self.restore_btn.set_sensitive(len(candidates) > 0)
+            self.restore_btn.set_visible(len(candidates) > 0)
 
         if candidates and not self._banner_dismissed:
             names_list = [c["name"] for c in candidates]
@@ -1679,7 +1680,7 @@ class HudWindow(Adw.ApplicationWindow):
                         dlg.close()
                         self.restore_banner.set_revealed(False)
                         if hasattr(self, "restore_btn"):
-                            self.restore_btn.set_sensitive(False)
+                            self.restore_btn.set_visible(False)
                 return on_forget
 
             forget_btn.connect("clicked", make_forget_cb(row, c))
@@ -1708,6 +1709,9 @@ class HudWindow(Adw.ApplicationWindow):
             # Mark any unchecked candidates as closed so they never linger as zombie restore prompts
             for u in unselected:
                 self.canvas_store.mark_closed_by_user(u["name"], True)
+
+            if hasattr(self, "restore_btn"):
+                self.restore_btn.set_visible(False)
 
             if not selected:
                 self.show_toast("No tabs selected for restore")
